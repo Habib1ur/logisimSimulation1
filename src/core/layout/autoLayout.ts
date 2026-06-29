@@ -1,270 +1,341 @@
-import type { Circuit, Component, Wire } from '../circuit/netlist';
+import type { Circuit, Component } from '../circuit/netlist';
 
-// Helper to get component output pin coordinate
-export function getOutputPinCoords(comp: Component, _gateSize = 50): { x: number; y: number } {
-  // In Logisim, components face East by default (outputs on east side)
-  // The coordinate of the component is its output pin location.
-  return { x: comp.x, y: comp.y };
+// ─────────────────────────────────────────────────────────────────────────────
+// Pin coordinate helpers
+// These return the EXACT pixel coordinate of an output/input terminal,
+// taking into account the component's facing direction.
+//
+// Component position (comp.x, comp.y) is the CENTER anchor of the component.
+// ─────────────────────────────────────────────────────────────────────────────
+
+
+/** Rotate a relative offset (dx, dy) by facing direction */
+function rotateOffset(
+  dx: number,
+  dy: number,
+  facing: 'east' | 'west' | 'south' | 'north'
+): { x: number; y: number } {
+  switch (facing) {
+    case 'east':  return { x: dx,  y: dy  };
+    case 'west':  return { x: -dx, y: -dy };
+    case 'south': return { x: dy,  y: dx  };  // 90° CW
+    case 'north': return { x: -dy, y: -dx }; // 270° CW
+  }
 }
 
-// Helper to get component input pin coordinates
+/**
+ * Output pin position for a component.
+ * For east-facing: output is to the RIGHT of center (positive x offset).
+ */
+export function getOutputPinCoords(
+  comp: Component,
+  _gateSize = 50,
+  globalFacing: 'east' | 'west' | 'south' | 'north' = 'east'
+): { x: number; y: number } {
+  const facing = comp.facing || globalFacing;
+  const { x, y, type } = comp;
+
+  let dx = 0;
+  let dy = 0;
+
+  switch (type) {
+    case 'input':
+    case 'constant':
+      // Output is at the right edge of the pin box
+      dx = 0; dy = 0; // center is the connection point (as drawn in GateSvg)
+      break;
+    case 'output':
+      // Output pins have no output terminal
+      return { x, y };
+    case 'not':
+      dx = 0; dy = 0; // cx=0, cy=0 in SVG = center anchor
+      break;
+    case 'and':
+    case 'or':
+    case 'nand':
+    case 'nor':
+    case 'xor':
+    case 'xnor':
+    default:
+      // Output dot is at cx=0, cy=0 in GateSvg (the "0" at the tip)
+      dx = 0; dy = 0;
+      break;
+  }
+
+  const offset = rotateOffset(dx, dy, facing);
+  return { x: x + offset.x, y: y + offset.y };
+}
+
+/**
+ * Input pin positions for a component.
+ * For east-facing 2-input gate: inputs are to the LEFT at (-55, -10) and (-55, +10).
+ * GateSvg now renders input stubs at those positions.
+ */
 export function getInputPinCoords(
   comp: Component,
   pinIndex: number,
-  gateSize = 50
+  _gateSize = 50,
+  globalFacing: 'east' | 'west' | 'south' | 'north' = 'east'
 ): { x: number; y: number } {
+  const facing = comp.facing || globalFacing;
   const { x, y, type, inputsCount } = comp;
 
   if (type === 'output') {
-    // Output pin has 1 input on the West side at the coordinate
-    return { x, y };
+    return { x, y }; // input is center anchor
   }
 
   if (type === 'not') {
-    // NOT gate has 1 input on the West side, offset by 30 (default Logisim size for NOT)
-    return { x: x - 30, y };
+    // Single input: at -30 east-relative
+    const offset = rotateOffset(-30, 0, facing);
+    return { x: x + offset.x, y: y + offset.y };
   }
 
-  // Multi-input gates (and, or, xor, nand, nor, xnor)
-  // Offset is usually equal to gateSize (default 50)
-  const offset = gateSize;
-  const westX = x - offset;
+  // For 2-input gates: stubs at (-55, -10) and (-55, +10) in east-facing SVG coords
+  // For other counts, spread evenly
+  const STUB_X = -55; // left side of stub line
+  const SPACING = 20;
+  const totalSpread = (inputsCount - 1) * SPACING;
+  const startY = -totalSpread / 2;
+  const pinY = startY + pinIndex * SPACING;
 
-  const maxOffset = gateSize === 30 ? 10 : gateSize === 70 ? 30 : 20;
-
-  if (inputsCount === 2) {
-    return {
-      x: westX,
-      y: pinIndex === 0 ? y - maxOffset : y + maxOffset,
-    };
-  }
-
-  if (inputsCount === 3) {
-    if (pinIndex === 0) return { x: westX, y: y - maxOffset };
-    if (pinIndex === 1) return { x: westX, y: y };
-    return { x: westX, y: y + maxOffset };
-  }
-
-  if (inputsCount === 4) {
-    if (pinIndex === 0) return { x: westX, y: y - maxOffset };
-    if (pinIndex === 1) return { x: westX, y: y - 10 };
-    if (pinIndex === 2) return { x: westX, y: y + 10 };
-    return { x: westX, y: y + maxOffset };
-  }
-
-  if (inputsCount === 5) {
-    if (pinIndex === 0) return { x: westX, y: y - maxOffset };
-    if (pinIndex === 1) return { x: westX, y: y - 10 };
-    if (pinIndex === 2) return { x: westX, y: y };
-    if (pinIndex === 3) return { x: westX, y: y + 10 };
-    return { x: westX, y: y + maxOffset };
-  }
-
-  // Fallback for more inputs
-  const spacing = 10;
-  const startY = y - ((inputsCount - 1) * spacing) / 2;
-  return {
-    x: westX,
-    y: Math.round((startY + pinIndex * spacing) / 10) * 10,
-  };
+  const offset = rotateOffset(STUB_X, pinY, facing);
+  return { x: x + offset.x, y: y + offset.y };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Auto Layout — Clean Logisim-style layout
+// ─────────────────────────────────────────────────────────────────────────────
 
 export function autoLayoutCircuit(
   circuit: Circuit,
-  gateSize = 50,
-  columnSpacing = 240,
-  rowSpacing = 80
+  _gateSize = 50,
+  _columnSpacing = 240,
+  _rowSpacing = 80,
+  circuitFlow: 'LR' | 'RL' | 'TB' | 'BT' = 'LR',
+  globalGateFacing: 'east' | 'west' | 'south' | 'north' = 'east',
+  multiCircuitArrangement: 'vertical' | 'horizontal' | 'grid' = 'vertical'
 ): Circuit {
   const components = circuit.components.map((c) => ({ ...c }));
   const wires = circuit.wires.map((w) => ({ ...w }));
 
-  if (components.length === 0) {
-    return circuit;
+  if (components.length === 0) return circuit;
+
+  // Choose layout direction from circuitFlow
+  const isVertical = circuitFlow === 'TB' || circuitFlow === 'BT';
+
+  // Column spacing: horizontal distance between depth levels
+  const COL_GAP = isVertical ? 120 : 180; // px between depth columns
+  const ROW_GAP = isVertical ? 180 : 100;  // px between rows within a column
+
+  // Starting position for circuit group 0
+  const ORIGIN_X = 120;
+  const ORIGIN_Y = 120;
+
+  // Spacing between separate expression circuits
+  const EXPR_GAP_X = isVertical ? 600 : 700;
+  const EXPR_GAP_Y = isVertical ? 600 : 500;
+
+  // ── Group components by expression index ──
+  const sharedInputs = components.filter(c => c.exprIndex === undefined || c.exprIndex < 0);
+  const exprIndices = Array.from(
+    new Set(
+      components
+        .filter(c => c.exprIndex !== undefined && c.exprIndex >= 0)
+        .map(c => c.exprIndex as number)
+    )
+  ).sort((a, b) => a - b);
+
+  // Expression group origin offsets
+  function getExprOrigin(exprIdx: number): { ox: number; oy: number } {
+    if (multiCircuitArrangement === 'vertical') {
+      return { ox: ORIGIN_X, oy: ORIGIN_Y + exprIdx * EXPR_GAP_Y };
+    } else if (multiCircuitArrangement === 'horizontal') {
+      return { ox: ORIGIN_X + exprIdx * EXPR_GAP_X, oy: ORIGIN_Y };
+    } else {
+      // grid: 2 columns
+      const col = exprIdx % 2;
+      const row = Math.floor(exprIdx / 2);
+      return { ox: ORIGIN_X + col * EXPR_GAP_X, oy: ORIGIN_Y + row * EXPR_GAP_Y };
+    }
   }
 
-  // 1. Calculate topological depth for each component
-  const depths: Record<string, number> = {};
+  // ── Topological depth computation ──
+  function computeDepths(subComps: Component[]): Record<string, number> {
+    const depths: Record<string, number> = {};
+    const compSet = new Set(subComps.map(c => c.id));
 
-  function getDepth(compId: string): number {
-    if (depths[compId] !== undefined) {
-      return depths[compId];
+    function getDepth(id: string): number {
+      if (depths[id] !== undefined) return depths[id];
+      const comp = subComps.find(c => c.id === id);
+      if (!comp) return 0;
+      if (comp.type === 'input' || comp.type === 'constant') {
+        return (depths[id] = 0);
+      }
+      const inWires = wires.filter(w => w.to.componentId === id && compSet.has(w.from.componentId));
+      if (inWires.length === 0) return (depths[id] = 0);
+      const maxSrc = Math.max(...inWires.map(w => getDepth(w.from.componentId)));
+      return (depths[id] = maxSrc + 1);
     }
 
-    const comp = components.find((c) => c.id === compId);
-    if (!comp) {
-      return 0;
+    subComps.forEach(c => getDepth(c.id));
+    return depths;
+  }
+
+  // ── Layout one expression sub-circuit ──
+  function layoutExprCircuit(subComps: Component[], ox: number, oy: number) {
+    if (subComps.length === 0) return;
+
+    const depths = computeDepths(subComps);
+    const maxDepth = Math.max(...Object.values(depths));
+
+    // Group by depth
+    const byDepth: Map<number, Component[]> = new Map();
+    for (let d = 0; d <= maxDepth; d++) byDepth.set(d, []);
+    subComps.forEach(c => byDepth.get(depths[c.id] || 0)!.push(c));
+
+    // For LR flow: depth 0 = leftmost (inputs), maxDepth = rightmost (output)
+    // We do a 2-pass layout: first assign x by depth, then assign y by barycenter
+
+    // ── Pass 1: X positions by depth ──
+    const depthX: Map<number, number> = new Map();
+    if (!isVertical) {
+      // LR or RL
+      for (let d = 0; d <= maxDepth; d++) {
+        if (circuitFlow === 'LR') {
+          depthX.set(d, ox + d * COL_GAP);
+        } else {
+          depthX.set(d, ox + (maxDepth - d) * COL_GAP);
+        }
+      }
+    } else {
+      // TB or BT
+      for (let d = 0; d <= maxDepth; d++) {
+        if (circuitFlow === 'TB') {
+          depthX.set(d, oy + d * COL_GAP);
+        } else {
+          depthX.set(d, oy + (maxDepth - d) * COL_GAP);
+        }
+      }
     }
 
-    if (comp.type === 'input' || comp.type === 'constant') {
-      depths[compId] = 0;
-      return 0;
-    }
+    // ── Pass 2: Row positions by barycenter, no collision ──
+    // Process from inputs (depth 0) to outputs (maxDepth)
+    const compPos: Map<string, { x: number; y: number }> = new Map();
 
-    // Find components feeding into this one
-    let maxSrcDepth = 0;
-    const inputWires = wires.filter((w) => w.to.componentId === compId);
-    inputWires.forEach((w) => {
-      maxSrcDepth = Math.max(maxSrcDepth, getDepth(w.from.componentId));
+    // Depth 0: evenly space inputs
+    const depth0Comps = byDepth.get(0) || [];
+    depth0Comps.forEach((c, i) => {
+      if (!isVertical) {
+        compPos.set(c.id, { x: depthX.get(0)!, y: oy + i * ROW_GAP });
+      } else {
+        compPos.set(c.id, { x: ox + i * ROW_GAP, y: depthX.get(0)! });
+      }
     });
 
-    const depth = maxSrcDepth + 1;
-    depths[compId] = depth;
-    return depth;
-  }
+    // Depth 1+: position by average of source positions, then resolve collisions
+    for (let d = 1; d <= maxDepth; d++) {
+      const comps = byDepth.get(d) || [];
 
-  // Calculate depths for all components
-  components.forEach((c) => getDepth(c.id));
-
-  // Determine max depth
-  let maxDepth = 0;
-  components.forEach((c) => {
-    maxDepth = Math.max(maxDepth, depths[c.id] || 0);
-  });
-
-  // Group components by depth
-  const depthGroups: Record<number, Component[]> = {};
-  for (let d = 0; d <= maxDepth; d++) {
-    depthGroups[d] = [];
-  }
-  components.forEach((c) => {
-    const d = depths[c.id] || 0;
-    depthGroups[d].push(c);
-  });
-
-  // 2. Position components by depth layer
-  // Layer 0: Inputs and constants on the left
-  const layer0 = depthGroups[0] || [];
-  const startX = 100;
-  const startY = 100;
-
-  layer0.forEach((comp, idx) => {
-    comp.x = startX;
-    comp.y = startY + idx * rowSpacing;
-  });
-
-  // Layer 1 to N: Gates and outputs
-  for (let d = 1; d <= maxDepth; d++) {
-    const group = depthGroups[d] || [];
-    const colX = startX + d * columnSpacing;
-
-    // First pass: compute target Y as average of input Ys
-    const targets = group.map((comp) => {
-      const inputWires = wires.filter((w) => w.to.componentId === comp.id);
-      let ySum = 0;
-      let count = 0;
-
-      inputWires.forEach((w) => {
-        const src = components.find((c) => c.id === w.from.componentId);
-        if (src) {
-          ySum += src.y;
-          count++;
-        }
+      // Calculate barycenter for each component
+      const withBary: { comp: Component; bary: number }[] = comps.map(comp => {
+        const srcWires = wires.filter(w => w.to.componentId === comp.id);
+        const srcs = srcWires.map(w => compPos.get(w.from.componentId)).filter(Boolean) as { x: number; y: number }[];
+        const bary = srcs.length > 0
+          ? srcs.reduce((sum, p) => sum + (isVertical ? p.x : p.y), 0) / srcs.length
+          : (isVertical ? ox : oy) + (d * ROW_GAP);
+        return { comp, bary };
       });
 
-      const targetY = count > 0 ? ySum / count : startY;
-      return { comp, targetY };
-    });
+      // Sort by barycenter
+      withBary.sort((a, b) => a.bary - b.bary);
 
-    // Sort group by target Y
-    targets.sort((a, b) => a.targetY - b.targetY);
+      // Assign positions, enforce minimum gap
+      let lastPos = -Infinity;
+      withBary.forEach(({ comp, bary }) => {
+        const pos = Math.max(bary, lastPos + ROW_GAP);
+        lastPos = pos;
+        const snapped = Math.round(pos / 10) * 10;
+        const dX = depthX.get(d)!;
+        if (!isVertical) {
+          compPos.set(comp.id, { x: dX, y: snapped });
+        } else {
+          compPos.set(comp.id, { x: snapped, y: dX });
+        }
+      });
+    }
 
-    // Position gates, preventing overlap (spacing of at least rowSpacing)
-    let lastY = 0;
-    targets.forEach((t, idx) => {
-      let finalY = Math.round(t.targetY / 10) * 10;
-      if (idx > 0 && finalY < lastY + rowSpacing) {
-        finalY = lastY + rowSpacing;
-      }
-      t.comp.x = colX;
-      t.comp.y = finalY;
-      lastY = finalY;
+    // Apply positions
+    subComps.forEach(c => {
+      const pos = compPos.get(c.id);
+      if (pos) { c.x = pos.x; c.y = pos.y; }
     });
   }
 
-  // 3. Group and sort bent wires by their source column layer for channel routing
-  const channelWires: Record<number, Wire[]> = {};
-  
-  wires.forEach((wire) => {
-    const fromComp = components.find((c) => c.id === wire.from.componentId);
-    const toComp = components.find((c) => c.id === wire.to.componentId);
-    if (fromComp && toComp && fromComp.y !== toComp.y) {
-      const d1 = depths[fromComp.id] || 0;
-      if (!channelWires[d1]) {
-        channelWires[d1] = [];
-      }
-      channelWires[d1].push(wire);
+  // ── Layout each expression ──
+  exprIndices.forEach(exprIdx => {
+    const subComps = components.filter(c => c.exprIndex === exprIdx);
+    const { ox, oy } = getExprOrigin(exprIdx);
+    layoutExprCircuit(subComps, ox, oy);
+  });
+
+  // ── Layout shared inputs ──
+  sharedInputs.forEach((comp, i) => {
+    comp.x = ORIGIN_X - 80;
+    comp.y = ORIGIN_Y + i * ROW_GAP;
+  });
+
+  // ── Compute wire paths using CORRECT pin coordinates ──
+  wires.forEach(wire => {
+    const fromComp = components.find(c => c.id === wire.from.componentId);
+    const toComp = components.find(c => c.id === wire.to.componentId);
+    if (!fromComp || !toComp) return;
+
+    const facingFrom = fromComp.facing || globalGateFacing;
+    const facingTo = toComp.facing || globalGateFacing;
+
+    const start = getOutputPinCoords(fromComp, 50, facingFrom);
+    const end = getInputPinCoords(toComp, wire.to.pinIndex, 50, facingTo);
+
+    const x1 = Math.round(start.x / 10) * 10;
+    const y1 = Math.round(start.y / 10) * 10;
+    const x2 = Math.round(end.x / 10) * 10;
+    const y2 = Math.round(end.y / 10) * 10;
+
+    if (x1 === x2 && y1 === y2) {
+      wire.points = [{ x: x1, y: y1 }];
+      return;
     }
-  });
 
-  // Sort wires in each channel to prevent crossings (by target Y, then source Y)
-  Object.keys(channelWires).forEach((key) => {
-    const d1 = parseInt(key);
-    channelWires[d1].sort((a, b) => {
-      const aTo = components.find((c) => c.id === a.to.componentId)!;
-      const bTo = components.find((c) => c.id === b.to.componentId)!;
-      if (aTo.y !== bTo.y) return aTo.y - bTo.y;
-      
-      const aFrom = components.find((c) => c.id === a.from.componentId)!;
-      const bFrom = components.find((c) => c.id === b.from.componentId)!;
-      return aFrom.y - bFrom.y;
-    });
-  });
-
-  // 4. Compute Orthogonal Wires with Channel Routing
-  wires.forEach((wire) => {
-    const fromComp = components.find((c) => c.id === wire.from.componentId);
-    const toComp = components.find((c) => c.id === wire.to.componentId);
-
-    if (fromComp && toComp) {
-      const start = getOutputPinCoords(fromComp, gateSize);
-      const end = getInputPinCoords(toComp, wire.to.pinIndex, gateSize);
-
-      // Snap start and end to grid
-      const x1 = Math.round(start.x / 10) * 10;
-      const y1 = Math.round(start.y / 10) * 10;
-      const x2 = Math.round(end.x / 10) * 10;
-      const y2 = Math.round(end.y / 10) * 10;
-
-      if (y1 === y2) {
-        // Straight horizontal wire
+    // Route as orthogonal L-shape or straight line
+    if (x1 === x2) {
+      wire.points = [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+    } else if (y1 === y2) {
+      wire.points = [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+    } else {
+      // Determine elbow point based on facing direction of output
+      // For east/west-facing: go horizontal first (match output direction), then vertical
+      // For north/south-facing: go vertical first, then horizontal
+      if (facingFrom === 'east' || facingFrom === 'west') {
+        // Go horizontally to midpoint x, then bend vertically
+        const xMid = Math.round((x1 + x2) / 2 / 10) * 10;
         wire.points = [
           { x: x1, y: y1 },
+          { x: xMid, y: y1 },
+          { x: xMid, y: y2 },
           { x: x2, y: y2 },
         ];
       } else {
-        // Get index in channel routing
-        const d1 = depths[fromComp.id] || 0;
-        const channelList = channelWires[d1] || [];
-        const wireIdx = channelList.findIndex((w) => w.id === wire.id);
-        const idx = wireIdx !== -1 ? wireIdx : 0;
-
-        // Channel routing logic
-        const startOffset = 30; // units to the right of output pin to start vertical channel
-        const maxSlots = Math.floor((x2 - 10 - (x1 + startOffset)) / 10);
-        
-        let xm = x1 + startOffset + idx * 10;
-        if (maxSlots > 0) {
-          xm = x1 + startOffset + ((idx % maxSlots) * 10);
-        } else {
-          // Fallback if target is too close
-          xm = Math.round((x1 + x2) / 2 / 10) * 10;
-          if (xm <= x1) xm = x1 + 20;
-          if (xm >= x2) xm = x2 - 20;
-        }
-
+        // Go vertically to midpoint y, then bend horizontally
+        const yMid = Math.round((y1 + y2) / 2 / 10) * 10;
         wire.points = [
           { x: x1, y: y1 },
-          { x: xm, y: y1 },
-          { x: xm, y: y2 },
+          { x: x1, y: yMid },
+          { x: x2, y: yMid },
           { x: x2, y: y2 },
         ];
       }
     }
   });
 
-  // Reassign modified lists back to circuit structure
-  return {
-    components,
-    wires,
-  };
+  return { components, wires };
 }

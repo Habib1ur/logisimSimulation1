@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ComponentType } from '../../core/circuit/netlist';
+import { useCircuitStore } from '../../store/useCircuitStore';
 
 interface GateSvgProps {
   type: ComponentType;
@@ -7,6 +8,7 @@ interface GateSvgProps {
   label: string;
   theme: 'dark' | 'light';
   fontSize?: number;
+  facing?: 'east' | 'west' | 'south' | 'north';
 }
 
 export const GateSvg: React.FC<GateSvgProps> = ({
@@ -15,24 +17,21 @@ export const GateSvg: React.FC<GateSvgProps> = ({
   label,
   theme,
   fontSize = 11,
+  facing,
 }) => {
+  const { gateFacing } = useCircuitStore();
   const isDark = theme === 'dark';
   const isActive = value === 1;
 
-  // Curated color palette
-  const activeColor = '#10b981'; // Emerald 500
+  const activeColor = '#10b981';
   const activeBg = 'rgba(16, 185, 129, 0.15)';
-
-  const inactiveColor = isDark ? '#475569' : '#94a3b8'; // Slate 600 / Slate 400
-  const inactiveBg = isDark ? '#1e293b' : '#f8fafc'; // Slate 800 / Slate 50
-  const inactiveBorder = isDark ? '#334155' : '#cbd5e1'; // Slate 700 / Slate 300
-
+  const inactiveBg = isDark ? '#1e293b' : '#f8fafc';
+  const inactiveBorder = isDark ? '#334155' : '#cbd5e1';
   const strokeColor = isActive ? activeColor : isDark ? '#94a3b8' : '#334155';
   const fillColor = isActive ? activeBg : inactiveBg;
   const strokeWidth = 2.5;
 
-  // Glow filter
-  const filterId = `glow-${type}-${isActive}`;
+  const filterId = `glow-${type}-${Math.random().toString(36).slice(2,6)}`;
 
   const renderFilter = () => (
     <defs>
@@ -43,21 +42,13 @@ export const GateSvg: React.FC<GateSvgProps> = ({
     </defs>
   );
 
-  const renderLabel = (
-    x: number,
-    y: number,
-    anchor: 'middle' | 'start' | 'end' = 'middle',
-    lblFontSize = fontSize
-  ) => {
+  const renderLabel = (x: number, y: number, anchor: 'middle' | 'start' | 'end' = 'middle', lblFontSize = fontSize) => {
     if (!label) return null;
     return (
       <text
-        x={x}
-        y={y}
+        x={x} y={y}
         textAnchor={anchor}
-        className={`font-semibold select-none ${
-          isDark ? 'fill-slate-300' : 'fill-slate-700'
-        }`}
+        className={`font-semibold select-none ${isDark ? 'fill-slate-300' : 'fill-slate-700'}`}
         style={{ fontSize: `${lblFontSize}px` }}
       >
         {label}
@@ -65,133 +56,106 @@ export const GateSvg: React.FC<GateSvgProps> = ({
     );
   };
 
+  // Resolve rotation angle from facing
+  const resolvedFacing = facing || gateFacing;
+  let angle = 0;
+  if (resolvedFacing === 'west') angle = 180;
+  else if (resolvedFacing === 'south') angle = 90;
+  else if (resolvedFacing === 'north') angle = 270;
+
+  // Wrap entire gate body in rotation group so terminal dots also rotate
+  const withRotation = (content: React.ReactNode) => (
+    <g transform={`rotate(${angle})`}>{content}</g>
+  );
+
   switch (type) {
     case 'input': {
-      // Input switch: A modern rounded pill badge containing the variable name and value
       return (
         <g cursor="pointer">
           {renderFilter()}
-          {/* Outer Ring */}
-          <rect
-            x="-45"
-            y="-18"
-            width="45"
-            height="36"
-            rx="6"
-            fill={fillColor}
-            stroke={isActive ? activeColor : inactiveBorder}
-            strokeWidth={strokeWidth}
-            filter={`url(#${filterId})`}
-            className="transition-all duration-200"
-          />
-          {/* Divider */}
-          <line
-            x1="-18"
-            y1="-18"
-            x2="-18"
-            y2="18"
-            stroke={isActive ? activeColor : inactiveBorder}
-            strokeWidth={1.5}
-            className="transition-all duration-200"
-          />
-          {/* Label (e.g. A) */}
+          {/* Label does NOT rotate (always readable) */}
           <text
-            x="-31"
-            y="5"
+            x="-15" y="-22"
             textAnchor="middle"
-            className={`font-bold select-none ${isDark ? 'fill-slate-200' : 'fill-slate-800'}`}
-            style={{ fontSize: '13px' }}
+            className={`font-extrabold select-none ${theme === 'dark' ? 'fill-blue-400' : 'fill-blue-600'}`}
+            style={{ fontSize: '12px' }}
           >
-            {label || 'IN'}
+            {label}
           </text>
-          {/* Value (0 or 1) */}
-          <text
-            x="-9"
-            y="5"
-            textAnchor="middle"
-            className={`font-mono font-bold select-none ${
-              isActive ? 'fill-emerald-400' : isDark ? 'fill-slate-400' : 'fill-slate-500'
-            }`}
-            style={{ fontSize: '13px' }}
-          >
-            {value}
-          </text>
-          {/* Connection terminal pin dot */}
-          <circle cx="0" cy="0" r="3" fill={strokeColor} />
+          {withRotation(<>
+            {/* Square Pin Body */}
+            <rect x="-30" y="-15" width="30" height="30" rx="8"
+              fill={fillColor}
+              stroke={isActive ? activeColor : inactiveBorder}
+              strokeWidth={strokeWidth}
+              filter={`url(#${filterId})`}
+              className="transition-all duration-200"
+            />
+            {/* Value */}
+            <text x="-15" y="5" textAnchor="middle"
+              className={`font-mono font-extrabold select-none ${isActive ? 'fill-emerald-400' : isDark ? 'fill-slate-400' : 'fill-slate-500'}`}
+              style={{ fontSize: '14px' }}
+            >
+              {value}
+            </text>
+            {/* Output terminal dot (east = right side = x:0) */}
+            <circle cx="0" cy="0" r="3.5" fill={strokeColor} />
+          </>)}
         </g>
       );
     }
 
     case 'output': {
-      // Output Pin: A circular indicator containing the final value
       return (
         <g>
           {renderFilter()}
-          <circle
-            cx="18"
-            cy="0"
-            r="18"
-            fill={fillColor}
-            stroke={isActive ? activeColor : inactiveBorder}
-            strokeWidth={strokeWidth}
-            filter={`url(#${filterId})`}
-            className="transition-all duration-200"
-          />
-          <text
-            x="18"
-            y="5"
-            textAnchor="middle"
-            className={`font-mono font-bold select-none ${
-              isActive ? 'fill-emerald-400' : isDark ? 'fill-slate-400' : 'fill-slate-500'
-            }`}
-            style={{ fontSize: '14px' }}
-          >
-            {value}
-          </text>
-          {/* Label above or below Output */}
+          {/* Label does NOT rotate */}
           {label && (
-            <text
-              x="18"
-              y="-24"
-              textAnchor="middle"
+            <text x="18" y="-24" textAnchor="middle"
               className={`font-bold select-none ${isDark ? 'fill-slate-200' : 'fill-slate-800'}`}
               style={{ fontSize: '13px' }}
             >
               {label}
             </text>
           )}
-          {/* Input pin connection dot */}
-          <circle cx="0" cy="0" r="3" fill={strokeColor} />
+          {withRotation(<>
+            <circle cx="18" cy="0" r="18"
+              fill={fillColor}
+              stroke={isActive ? activeColor : inactiveBorder}
+              strokeWidth={strokeWidth}
+              filter={`url(#${filterId})`}
+              className="transition-all duration-200"
+            />
+            <text x="18" y="5" textAnchor="middle"
+              className={`font-mono font-bold select-none ${isActive ? 'fill-emerald-400' : isDark ? 'fill-slate-400' : 'fill-slate-500'}`}
+              style={{ fontSize: '14px' }}
+            >
+              {value}
+            </text>
+            {/* Input terminal dot (east = left side = x:0) */}
+            <circle cx="0" cy="0" r="3" fill={strokeColor} />
+          </>)}
         </g>
       );
     }
 
     case 'constant': {
-      // Constant box (0 or 1)
       return (
         <g>
-          <rect
-            x="-30"
-            y="-15"
-            width="30"
-            height="30"
-            rx="4"
-            fill={fillColor}
-            stroke={isActive ? activeColor : inactiveBorder}
-            strokeWidth={strokeWidth}
-          />
-          <text
-            x="-15"
-            y="5"
-            textAnchor="middle"
-            className={`font-mono font-bold select-none ${
-              isActive ? 'fill-emerald-400' : 'fill-slate-500'
-            }`}
-            style={{ fontSize: '14px' }}
-          >
-            {label}
-          </text>
-          <circle cx="0" cy="0" r="3" fill={strokeColor} />
+          {withRotation(<>
+            <rect x="-30" y="-15" width="30" height="30" rx="4"
+              fill={fillColor}
+              stroke={isActive ? activeColor : inactiveBorder}
+              strokeWidth={strokeWidth}
+            />
+            <text x="-15" y="5" textAnchor="middle"
+              className={`font-mono font-bold select-none ${isActive ? 'fill-emerald-400' : 'fill-slate-500'}`}
+              style={{ fontSize: '14px' }}
+            >
+              {label}
+            </text>
+            <circle cx="0" cy="0" r="3" fill={strokeColor} />
+          </>)}
         </g>
       );
     }
@@ -200,38 +164,24 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          {/* Triangle Body */}
-          <path
-            d="M -30 -12 L -10 0 L -30 12 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          {/* Inversion Bubble */}
-          <circle
-            cx="-6"
-            cy="0"
-            r="4"
-            fill={isDark ? '#1e293b' : '#ffffff'}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          {/* Output Tail wire */}
-          <line
-            x1="-2"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
+          {withRotation(<>
+            {/* Triangle Body */}
+            <path d="M -30 -12 L -10 0 L -30 12 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            {/* Inversion Bubble */}
+            <circle cx="-6" cy="0" r="4"
+              fill={isDark ? '#1e293b' : '#ffffff'} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            {/* Output tail */}
+            <line x1="-2" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            {/* Terminals */}
+            <circle cx="-30" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          </>)}
           {renderLabel(-20, -18)}
-          {/* Connection dots */}
-          <circle cx="-30" cy="0" r="2.5" fill={inactiveColor} />
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
         </g>
       );
     }
@@ -240,24 +190,21 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -45 -20 L -25 -20 A 20 20 0 0 1 -25 20 L -45 20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <line
-            x1="-5"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-          />
-          {renderLabel(-30, -26)}
-          {/* Connection terminal dots */}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -45 -20 L -25 -20 A 20 20 0 0 1 -25 20 L -45 20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-5" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            {/* Input stubs */}
+            <line x1="-45" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-45" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            {/* Terminal dots */}
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-35, -26)}
         </g>
       );
     }
@@ -266,23 +213,19 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -45 -20 C -35 -20 -25 -15 -5 0 C -25 15 -35 20 -45 20 C -40 10 -40 -10 -45 -20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <line
-            x1="-5"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-          />
-          {renderLabel(-30, -26)}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -45 -20 C -35 -20 -25 -15 -5 0 C -25 15 -35 20 -45 20 C -40 10 -40 -10 -45 -20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-5" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-43" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-43" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-35, -26)}
         </g>
       );
     }
@@ -291,32 +234,23 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -48 -20 L -28 -20 A 20 20 0 0 1 -28 20 L -48 20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <circle
-            cx="-6"
-            cy="0"
-            r="4"
-            fill={isDark ? '#1e293b' : '#ffffff'}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <line
-            x1="-2"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-          />
-          {renderLabel(-33, -26)}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -48 -20 L -28 -20 A 20 20 0 0 1 -28 20 L -48 20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <circle cx="-6" cy="0" r="4"
+              fill={isDark ? '#1e293b' : '#ffffff'} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-2" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-48" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-48" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-38, -26)}
         </g>
       );
     }
@@ -325,32 +259,23 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -48 -20 C -38 -20 -28 -15 -9 0 C -28 15 -38 20 -48 20 C -43 10 -43 -10 -48 -20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <circle
-            cx="-7"
-            cy="0"
-            r="4"
-            fill={isDark ? '#1e293b' : '#ffffff'}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <line
-            x1="-3"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-          />
-          {renderLabel(-33, -26)}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -48 -20 C -38 -20 -28 -15 -9 0 C -28 15 -38 20 -48 20 C -43 10 -43 -10 -48 -20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <circle cx="-7" cy="0" r="4"
+              fill={isDark ? '#1e293b' : '#ffffff'} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-3" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-46" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-46" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-38, -26)}
         </g>
       );
     }
@@ -359,23 +284,22 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -40 -20 C -30 -20 -20 -15 0 0 C -20 15 -30 20 -40 20 C -35 10 -35 -10 -40 -20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          {/* Extra curve line on back */}
-          <path
-            d="M -45 -20 C -40 -10 -40 10 -45 20"
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          {renderLabel(-28, -26)}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -40 -20 C -30 -20 -20 -15 0 0 C -20 15 -30 20 -40 20 C -35 10 -35 -10 -40 -20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <path d="M -45 -20 C -40 -10 -40 10 -45 20"
+              fill="none" stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-38" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-38" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-30, -26)}
         </g>
       );
     }
@@ -384,39 +308,27 @@ export const GateSvg: React.FC<GateSvgProps> = ({
       return (
         <g>
           {renderFilter()}
-          <path
-            d="M -43 -20 C -33 -20 -23 -15 -7 0 C -23 15 -33 20 -43 20 C -38 10 -38 -10 -43 -20 Z"
-            fill={fillColor}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <path
-            d="M -48 -20 C -43 -10 -43 10 -48 20"
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <circle
-            cx="-5"
-            cy="0"
-            r="4"
-            fill={isDark ? '#1e293b' : '#ffffff'}
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-            className="transition-all duration-200"
-          />
-          <line
-            x1="-1"
-            y1="0"
-            x2="0"
-            y2="0"
-            stroke={strokeColor}
-            strokeWidth={strokeWidth}
-          />
-          {renderLabel(-30, -26)}
-          <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+          {withRotation(<>
+            <path d="M -43 -20 C -33 -20 -23 -15 -7 0 C -23 15 -33 20 -43 20 C -38 10 -38 -10 -43 -20 Z"
+              fill={fillColor} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <path d="M -48 -20 C -43 -10 -43 10 -48 20"
+              fill="none" stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <circle cx="-5" cy="0" r="4"
+              fill={isDark ? '#1e293b' : '#ffffff'} stroke={strokeColor} strokeWidth={strokeWidth}
+              className="transition-all duration-200"
+            />
+            <line x1="-1" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-41" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-41" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+          </>)}
+          {renderLabel(-35, -26)}
         </g>
       );
     }

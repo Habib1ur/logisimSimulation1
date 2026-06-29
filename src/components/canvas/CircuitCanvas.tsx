@@ -1,8 +1,19 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useCircuitStore } from '../../store/useCircuitStore';
 import { GateSvg } from '../gates/GateSvg';
-import { getInputPinCoords } from '../../core/layout/autoLayout';
-import { ZoomIn, ZoomOut, Maximize2, Minimize2, Move } from 'lucide-react';
+import { getInputPinCoords, getOutputPinCoords } from '../../core/layout/autoLayout';
+import type { ComponentType } from '../../core/circuit/netlist';
+import { ZoomIn, ZoomOut, Maximize2, Minimize2, Move, Trash2 } from 'lucide-react';
+
+// --- Types ---
+type ToolMode = 'select' | 'hand' | 'wire' | ComponentType;
+
+interface WirePoint { x: number; y: number; }
+
+// Snap coordinate to 10-unit grid
+function snap(v: number) { return Math.round(v / 10) * 10; }
+
+
 
 export const CircuitCanvas: React.FC = () => {
   const {
@@ -17,265 +28,781 @@ export const CircuitCanvas: React.FC = () => {
     setPan,
     resetViewport,
     toggleInputState,
-    dragComponent,
     isFullscreenCanvas,
     setFullscreen,
+    activeWireHighlightStyle,
+    showWireValues,
+    gateFacing,
+    activeTool: storeActiveTool,
+    setActiveTool: storeSetActiveTool,
+    selectedComponentIds,
+    setSelectedComponentIds,
+    selectedWireIds,
+    setSelectedWireIds,
+    addComponent,
+    removeComponent,
+    addWire,
+    removeWire,
+    dragComponents,
+    undo,
+    redo,
   } = useCircuitStore();
 
   const isDark = theme === 'dark';
-  const canvasRef = useRef<SVGSVGElement>(null);
-  
-  // Drag states
-  const [draggedCompId, setDraggedCompId] = useState<string | null>(null);
-  const [dragStart, setDragStart] = useState({ mouseX: 0, mouseY: 0, compX: 0, compY: 0 });
-  const [hasMoved, setHasMoved] = useState(false);
-  const [clickTime, setClickTime] = useState(0);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [activeTool, setActiveTool] = useState<ToolMode>('select');
 
-  // Pan states
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
-
-  // Handle resizing and window bindings
+  // Sync local tool with store tool
   useEffect(() => {
-    const handleMouseUpGlobal = () => {
-      setDraggedCompId(null);
-      setIsPanning(false);
-    };
+    setActiveTool(storeActiveTool as ToolMode);
+  }, [storeActiveTool]);
 
-    window.addEventListener('mouseup', handleMouseUpGlobal);
-    return () => window.removeEventListener('mouseup', handleMouseUpGlobal);
-  }, []);
+  const setTool = useCallback((t: ToolMode) => {
+    setActiveTool(t);
+    storeSetActiveTool(t as any);
+  }, [storeSetActiveTool]);
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 0 && e.target === canvasRef.current) {
-      // Pan background
-      setIsPanning(true);
-      setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
-    }
-  };
+  // ---------- Pan state ----------
+  const isPanning = useRef(false);
+  const panStart = useRef({ x: 0, y: 0 });
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (isPanning) {
-      setPan({
-        x: e.clientX - panStart.x,
-        y: e.clientY - panStart.y,
-      });
-    } else if (draggedCompId) {
-      const dx = (e.clientX - dragStart.mouseX) / zoom;
-      const dy = (e.clientY - dragStart.mouseY) / zoom;
-      
-      const newX = dragStart.compX + dx;
-      const newY = dragStart.compY + dy;
+  // ---------- Component drag state ----------
+  const isDraggingComp = useRef(false);
+  const dragLastPos = useRef({ x: 0, y: 0 });
+  const justDragged = useRef(false);
 
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-        setHasMoved(true);
+  // ---------- Marquee selection ----------
+  const marqueeActive = useRef(false);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const marqueeStart = useRef<{ x: number; y: number } | null>(null);
+
+  // ---------- Free wire drawing state ----------
+  // Wire drawing: Logisim-style click-to-add-waypoints
+  const [wireDrawing, setWireDrawing] = useState<{
+    points: WirePoint[];   // finalized waypoints so far
+    cursor: WirePoint;      // live cursor
+  } | null>(null);
+
+  // ---------- Keyboard shortcuts ----------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      // Ctrl+Z = Undo, Ctrl+Y or Ctrl+Shift+Z = Redo
+      if (e.ctrlKey && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+        e.preventDefault(); undo(); return;
+      }
+      if (e.ctrlKey && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault(); redo(); return;
+      }
+      if (e.ctrlKey && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault(); redo(); return;
       }
 
-      dragComponent(draggedCompId, newX, newY);
+      if (e.key === 'Escape') {
+        setTool('select');
+        setSelectedComponentIds([]);
+        setSelectedWireIds([]);
+        setWireDrawing(null);
+        setMarquee(null);
+        marqueeActive.current = false;
+        return;
+      }
+      if (e.key === 'w' || e.key === 'W') { setTool('wire'); return; }
+      if (e.key === 'v' || e.key === 'V') { setTool('select'); return; }
+      if (e.key === 'h' || e.key === 'H') { setTool('hand'); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        // Delete selected components
+        if (selectedComponentIds.length > 0) {
+          selectedComponentIds.forEach(id => removeComponent(id));
+          setSelectedComponentIds([]);
+        }
+        // Delete selected wires
+        if (selectedWireIds.length > 0) {
+          selectedWireIds.forEach(id => removeWire(id));
+          setSelectedWireIds([]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedComponentIds, selectedWireIds, removeComponent, removeWire, setSelectedComponentIds, setSelectedWireIds, setTool, undo, redo]);
+
+  // ---------- Terminal hit-testing ----------
+  // Finds the NEAREST terminal within snap radius (not just first found)
+  const TERMINAL_RADIUS = 28;
+
+  const findNearestTerminal = useCallback((cx: number, cy: number) => {
+    let best: { compId: string; pinIdx: number; isOutput: boolean; pt: { x: number; y: number } } | null = null;
+    let bestDist = TERMINAL_RADIUS;
+
+    for (const comp of circuit.components) {
+      const facing = comp.facing || gateFacing;
+      // Output terminal
+      if (comp.type !== 'output') {
+        const op = getOutputPinCoords(comp, 50, facing);
+        const d = Math.hypot(cx - op.x, cy - op.y);
+        if (d <= bestDist) { bestDist = d; best = { compId: comp.id, pinIdx: 0, isOutput: true, pt: op }; }
+      }
+      // Input terminals
+      for (let i = 0; i < comp.inputsCount; i++) {
+        const ip = getInputPinCoords(comp, i, 50, facing);
+        const d = Math.hypot(cx - ip.x, cy - ip.y);
+        if (d <= bestDist) { bestDist = d; best = { compId: comp.id, pinIdx: i, isOutput: false, pt: ip }; }
+      }
     }
-  };
+    return best;
+  }, [circuit.components, gateFacing]);
 
-  const handleMouseWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const zoomFactor = 1.1;
-    const nextZoom = e.deltaY < 0 ? zoom * zoomFactor : zoom / zoomFactor;
-    setZoom(nextZoom);
-  };
+  // ---------- SVG coordinate helper ----------
+  const clientToCanvas = useCallback((e: { clientX: number; clientY: number }) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (e.clientX - rect.left - pan.x) / zoom,
+      y: (e.clientY - rect.top - pan.y) / zoom,
+    };
+  }, [pan, zoom]);
 
-  const handleCompMouseDown = (compId: string, compX: number, compY: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (e.button !== 0) return; // Left click only
+  // ---------- Mouse Down ----------
+  const onSvgMouseDown = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    if (e.button !== 0) {
+      // Right-click → start panning
+      isPanning.current = true;
+      panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+      e.preventDefault();
+      return;
+    }
 
-    setDraggedCompId(compId);
-    setDragStart({
-      mouseX: e.clientX,
-      mouseY: e.clientY,
-      compX,
-      compY,
-    });
-    setHasMoved(false);
-    setClickTime(Date.now());
-  };
+    const { x, y } = clientToCanvas(e);
+    const sx = snap(x), sy = snap(y);
 
-  const handleCompMouseUp = (compId: string, type: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const duration = Date.now() - clickTime;
+    if (activeTool === 'hand') {
+      isPanning.current = true;
+      panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+      return;
+    }
+
+    if (activeTool === 'wire') {
+      const terminal = findNearestTerminal(x, y);
+      if (wireDrawing) {
+        // Add waypoint or finish
+        const last = wireDrawing.points[wireDrawing.points.length - 1];
+        // If clicking near start point again, cancel
+        if (wireDrawing.points.length > 0 && Math.hypot(x - last.x, y - last.y) < 5) {
+          setWireDrawing(null);
+          return;
+        }
+        if (terminal) {
+          // Snap to terminal and complete the wire
+          finishWireDraw(wireDrawing.points, terminal.pt, terminal);
+          return;
+        }
+        // Add waypoint (grid-snapped orthogonal bend)
+        const prevPt = wireDrawing.points[wireDrawing.points.length - 1];
+        const newPts = buildOrthoPts(prevPt, { x: sx, y: sy });
+        setWireDrawing(prev => prev ? ({
+          ...prev,
+          points: [...prev.points, ...newPts],
+          cursor: { x: sx, y: sy },
+        }) : null);
+      } else {
+        // Start new wire
+        const startPt = terminal ? terminal.pt : { x: sx, y: sy };
+        setWireDrawing({ points: [startPt], cursor: startPt });
+      }
+      return;
+    }
+
+    if (activeTool === 'select') {
+      // Check if clicking component
+      const hitComp = circuit.components.find(comp => {
+        const dist = Math.hypot(x - comp.x, y - comp.y);
+        return dist < 35;
+      });
+
+      if (hitComp) {
+        // Select it
+        if (!selectedComponentIds.includes(hitComp.id)) {
+          if (e.ctrlKey || e.shiftKey) {
+            setSelectedComponentIds([...selectedComponentIds, hitComp.id]);
+          } else {
+            setSelectedComponentIds([hitComp.id]);
+          }
+        }
+        // Start drag
+        isDraggingComp.current = true;
+        justDragged.current = false;
+        dragLastPos.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
+
+      // Clicking empty canvas → start marquee, clear all selections
+      if (!e.ctrlKey && !e.shiftKey) {
+        setSelectedComponentIds([]);
+        setSelectedWireIds([]);
+      }
+      marqueeActive.current = true;
+      marqueeStart.current = { x, y };
+      setMarquee({ x1: x, y1: y, x2: x, y2: y });
+      return;
+    }
+
+    // Placement tools: place a component
+    const type = activeTool as ComponentType;
+    addComponent(type, sx, sy);
+  }, [activeTool, pan, zoom, circuit.components, selectedComponentIds, wireDrawing, findNearestTerminal, clientToCanvas, addComponent, setSelectedComponentIds]);
+
+  // Build orthogonal (L-shaped) waypoints between two points
+  function buildOrthoPts(from: WirePoint, to: WirePoint): WirePoint[] {
+    // Add a single elbow: go horizontal first, then vertical
+    if (from.x === to.x || from.y === to.y) return [to];
+    return [{ x: to.x, y: from.y }, to];
+  }
+
+  // Finish the wire draw, commit a wire if we can link to a terminal
+  const finishWireDraw = useCallback((existingPts: WirePoint[], _endPt: WirePoint, endTerminal: { compId: string; pinIdx: number; isOutput: boolean } | null) => {
+    setWireDrawing(null);
+
+    // We need a start terminal and end terminal
+    // Try to find what the start point was near
+    const startPt = existingPts[0];
+    const startTerminal = findNearestTerminal(startPt.x, startPt.y);
     
-    // If it was a quick click without much movement, treat as a toggle trigger
-    if (!hasMoved && duration < 200 && type === 'input') {
-      toggleInputState(compId);
+    if (!startTerminal || !endTerminal) return;
+    if (startTerminal.isOutput === endTerminal.isOutput) return; // can't connect same type
+
+    const fromT = startTerminal.isOutput ? startTerminal : endTerminal;
+    const toT = startTerminal.isOutput ? endTerminal : startTerminal;
+
+    addWire(
+      { componentId: fromT.compId, pinIndex: fromT.pinIdx },
+      { componentId: toT.compId, pinIndex: toT.pinIdx }
+    );
+  }, [findNearestTerminal, addWire]);
+
+  // ---------- Mouse Move ----------
+  const onSvgMouseMove = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    if (isPanning.current) {
+      setPan({ x: e.clientX - panStart.current.x, y: e.clientY - panStart.current.y });
+      return;
     }
-    setDraggedCompId(null);
+
+    if (isDraggingComp.current && selectedComponentIds.length > 0) {
+      const totalDx = e.clientX - dragLastPos.current.x;
+      const totalDy = e.clientY - dragLastPos.current.y;
+      // Only start moving after an 8px threshold to prevent accidental drags
+      if (!justDragged.current && Math.hypot(totalDx, totalDy) < 8) return;
+      const dx = totalDx / zoom;
+      const dy = totalDy / zoom;
+      if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) {
+        justDragged.current = true;
+        dragComponents(selectedComponentIds, dx, dy);
+        dragLastPos.current = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
+
+    if (marqueeActive.current && marqueeStart.current) {
+      const { x, y } = clientToCanvas(e);
+      setMarquee(m => m ? { ...m, x2: x, y2: y } : null);
+      return;
+    }
+
+    if (wireDrawing) {
+      const { x, y } = clientToCanvas(e);
+      const sx = snap(x), sy = snap(y);
+      const terminal = findNearestTerminal(x, y);
+      setWireDrawing(prev => prev ? ({ ...prev, cursor: terminal ? terminal.pt : { x: sx, y: sy } }) : null);
+    }
+  }, [pan, zoom, selectedComponentIds, wireDrawing, findNearestTerminal, setPan, dragComponents, clientToCanvas]);
+
+  // ---------- Mouse Up ----------
+  const onSvgMouseUp = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    // Pan end
+    if (isPanning.current) {
+      isPanning.current = false;
+      return;
+    }
+
+    // Component drag end
+    if (isDraggingComp.current) {
+      isDraggingComp.current = false;
+      if (!justDragged.current) {
+        // It was a click, not a drag - toggle input
+        const { x, y } = clientToCanvas(e);
+        const hitComp = circuit.components.find(comp => Math.hypot(x - comp.x, y - comp.y) < 35);
+        if (hitComp && hitComp.type === 'input' && selectedComponentIds.length <= 1) {
+          toggleInputState(hitComp.id);
+        }
+      }
+      justDragged.current = false;
+      return;
+    }
+
+    // Marquee end
+    if (marqueeActive.current && marquee) {
+      marqueeActive.current = false;
+      const minX = Math.min(marquee.x1, marquee.x2);
+      const maxX = Math.max(marquee.x1, marquee.x2);
+      const minY = Math.min(marquee.y1, marquee.y2);
+      const maxY = Math.max(marquee.y1, marquee.y2);
+      const size = Math.max(maxX - minX, maxY - minY);
+      if (size > 5) {
+        const hit = circuit.components.filter(c => c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY).map(c => c.id);
+        setSelectedComponentIds(e.ctrlKey || e.shiftKey ? [...new Set([...selectedComponentIds, ...hit])] : hit);
+      }
+      setMarquee(null);
+      marqueeStart.current = null;
+    }
+  }, [marquee, circuit.components, selectedComponentIds, clientToCanvas, toggleInputState, setSelectedComponentIds]);
+
+  // ---------- Double-click: cancel wire draw only (never delete wires) ----------
+  const onSvgDblClick = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    // Only cancel an active wire draw. Do NOT delete wires on double click.
+    if (wireDrawing) {
+      e.preventDefault();
+      e.stopPropagation();
+      setWireDrawing(null);
+    }
+  }, [wireDrawing]);
+
+  // ---------- Mouse wheel zoom ----------
+  const onWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const factor = e.deltaY < 0 ? 1.1 : 0.9;
+    const next = Math.max(0.2, Math.min(4.0, zoom * factor));
+    // Zoom toward mouse cursor
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const newPanX = mx - (mx - pan.x) * (next / zoom);
+    const newPanY = my - (my - pan.y) * (next / zoom);
+    setZoom(next);
+    setPan({ x: newPanX, y: newPanY });
+  }, [zoom, pan, setZoom, setPan]);
+
+  // ---------- Prevent context menu on right-click (used for panning) ----------
+  const onContextMenu = useCallback((e: React.MouseEvent) => e.preventDefault(), []);
+
+  // ---------- Wire color ----------
+  const wireColor = (val: number) => val === 1 ? '#10b981' : (isDark ? '#475569' : '#94a3b8');
+
+  // ---------- Live wire preview path ----------
+  const getPreviewPath = () => {
+    if (!wireDrawing || wireDrawing.points.length === 0) return '';
+    const pts = [...wireDrawing.points];
+    // Add orthogonal segment toward cursor
+    const last = pts[pts.length - 1];
+    const cur = wireDrawing.cursor;
+    if (last.x !== cur.x || last.y !== cur.y) {
+      if (last.x !== cur.x && last.y !== cur.y) {
+        pts.push({ x: cur.x, y: last.y });
+      }
+      pts.push(cur);
+    }
+    return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
   };
 
-  const getWireColor = (val: number) => {
-    // Logisim color palette: 1 is bright green, 0 is dark green
-    if (val === 1) return '#10b981'; // Emerald 500
-    return isDark ? '#1e293b' : '#94a3b8'; // Slate 800 / Slate 400
+  // ---------- Existing wire path ----------
+  const getWirePath = (points: WirePoint[]) => {
+    if (points.length < 2) return '';
+    return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
   };
+
+  // ---------- Cursor style ----------
+  const cursorStyle = () => {
+    if (activeTool === 'hand') return isPanning.current ? 'cursor-grabbing' : 'cursor-grab';
+    if (activeTool === 'wire') return 'cursor-crosshair';
+    if (activeTool === 'select') return 'cursor-default';
+    return 'cursor-copy';
+  };
+
+  const GRID = 20;
+  const toolbarTools: { mode: ToolMode; label: string; shortcut?: string }[] = [
+    { mode: 'select', label: '▶ Select', shortcut: 'V' },
+    { mode: 'hand', label: '✋ Pan', shortcut: 'H' },
+    { mode: 'wire', label: '⚡ Wire', shortcut: 'W' },
+  ];
+  const placementTools: { mode: ComponentType; label: string }[] = [
+    { mode: 'input', label: 'INPUT' },
+    { mode: 'output', label: 'OUTPUT' },
+    { mode: 'constant', label: 'CONST' },
+    { mode: 'and', label: 'AND' },
+    { mode: 'or', label: 'OR' },
+    { mode: 'not', label: 'NOT' },
+    { mode: 'nand', label: 'NAND' },
+    { mode: 'nor', label: 'NOR' },
+    { mode: 'xor', label: 'XOR' },
+    { mode: 'xnor', label: 'XNOR' },
+  ];
 
   return (
-    <div className="relative w-full h-full overflow-hidden select-none bg-slate-900">
-      {/* Simulation Grid / Canvas */}
-      <svg
-        ref={canvasRef}
-        className="w-full h-full cursor-grab active:cursor-grabbing"
-        style={{
-          backgroundColor: isDark ? '#0f172a' : '#f8fafc',
-          backgroundImage: showGrid
-            ? isDark
-              ? 'radial-gradient(#334155 1.2px, transparent 1.2px)'
-              : 'radial-gradient(#cbd5e1 1.2px, transparent 1.2px)'
-            : 'none',
-          backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
-        }}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onWheel={handleMouseWheel}
-      >
-        <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {/* 1. Render Wires */}
-          {circuit.wires.map((wire) => {
-            if (wire.points.length < 2) return null;
-            
-            // Build the SVG path string from points
-            const d = wire.points
-              .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-              .join(' ');
+    <div className="relative w-full h-full overflow-hidden select-none" style={{ background: isDark ? '#0f172a' : '#f1f5f9' }}>
 
+      {/* ── Toolbar ── */}
+      <div
+        className="absolute top-3 left-1/2 z-50 flex items-center gap-1 px-3 py-1.5 rounded-2xl shadow-2xl border"
+        style={{
+          transform: 'translateX(-50%)',
+          background: isDark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.92)',
+          borderColor: isDark ? '#1e293b' : '#e2e8f0',
+          backdropFilter: 'blur(12px)',
+        }}
+        onMouseDown={e => e.stopPropagation()} // prevent canvas mousedown
+      >
+        {/* Mode tools */}
+        {toolbarTools.map(t => (
+          <button
+            key={t.mode}
+            title={`${t.label} (${t.shortcut})`}
+            onClick={() => setTool(t.mode)}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1"
+            style={{
+              background: activeTool === t.mode ? '#3b82f6' : 'transparent',
+              color: activeTool === t.mode ? '#fff' : (isDark ? '#94a3b8' : '#64748b'),
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+
+        <div className="w-px h-5 mx-1" style={{ background: isDark ? '#334155' : '#e2e8f0' }} />
+
+        {/* Placement tools */}
+        {placementTools.map(t => (
+          <button
+            key={t.mode}
+            title={`Place ${t.label}`}
+            onClick={() => setTool(t.mode)}
+            className="px-2 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+            style={{
+              background: activeTool === t.mode ? '#7c3aed' : 'transparent',
+              color: activeTool === t.mode ? '#fff' : (isDark ? '#94a3b8' : '#64748b'),
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+
+        {/* Undo / Redo */}
+        <div className="w-px h-5 mx-1" style={{ background: isDark ? '#334155' : '#e2e8f0' }} />
+        <button title="Undo (Ctrl+Z)" onClick={undo} className="px-2 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>↩</button>
+        <button title="Redo (Ctrl+Y)" onClick={redo} className="px-2 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>↪</button>
+
+        {/* Delete selected components/wires */}
+        {(selectedComponentIds.length > 0 || selectedWireIds.length > 0) && (
+          <>
+            <div className="w-px h-5 mx-1" style={{ background: isDark ? '#334155' : '#e2e8f0' }} />
+            <button
+              title="Delete selected (Del)"
+              onClick={() => {
+                selectedComponentIds.forEach(id => removeComponent(id));
+                setSelectedComponentIds([]);
+                selectedWireIds.forEach(id => removeWire(id));
+                setSelectedWireIds([]);
+              }}
+              className="p-1.5 rounded-xl cursor-pointer transition-all flex items-center gap-1 text-xs font-semibold"
+              style={{ color: '#ef4444' }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {selectedComponentIds.length + selectedWireIds.length > 0 && (
+                <span>{selectedComponentIds.length + selectedWireIds.length}</span>
+              )}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* ── Wire mode hint ── */}
+      {activeTool === 'wire' && (
+        <div
+          className="absolute top-16 left-1/2 z-40 px-4 py-2 rounded-xl text-xs shadow-lg border"
+          style={{
+            transform: 'translateX(-50%)',
+            background: isDark ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.88)',
+            borderColor: '#3b82f6',
+            color: isDark ? '#93c5fd' : '#1d4ed8',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          {wireDrawing
+            ? '⚡ Click to add waypoints · Click a terminal (green/blue dot) to connect · Esc to cancel'
+            : '⚡ Click any output terminal (green dot) or input terminal (blue dot) to start a wire'}
+        </div>
+      )}
+
+      {/* ── SVG Canvas ── */}
+      <svg
+        ref={svgRef}
+        className={`w-full h-full outline-none ${cursorStyle()}`}
+        style={{ display: 'block' }}
+        onMouseDown={onSvgMouseDown}
+        onMouseMove={onSvgMouseMove}
+        onMouseUp={onSvgMouseUp}
+        onDoubleClick={onSvgDblClick}
+        onWheel={onWheel}
+        onContextMenu={onContextMenu}
+      >
+        {/* Grid */}
+        {showGrid && (
+          <defs>
+            <pattern id="grid-dot" x={pan.x % (GRID * zoom)} y={pan.y % (GRID * zoom)} width={GRID * zoom} height={GRID * zoom} patternUnits="userSpaceOnUse">
+              <circle cx={GRID * zoom / 2} cy={GRID * zoom / 2} r="1.2" fill={isDark ? '#1e293b' : '#cbd5e1'} />
+            </pattern>
+          </defs>
+        )}
+        {showGrid && <rect width="100%" height="100%" fill="url(#grid-dot)" />}
+
+        {/* World transform group */}
+        <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
+
+          {/* ── Existing Wires ── */}
+          {circuit.wires.map(wire => {
+            const d = getWirePath(wire.points);
+            if (!d) return null;
+            const active = wire.value === 1;
+            const col = wireColor(wire.value);
             return (
               <g key={wire.id}>
-                {/* Thick invisible interaction wire for easier clicking if we add it, but mostly standard rendering */}
+                {/* Selection highlight (orange glow) */}
+                {selectedWireIds.includes(wire.id) && (
+                  <path d={d} fill="none" stroke="#f97316" strokeWidth={8} opacity={0.4} strokeLinecap="round" style={{ pointerEvents: 'none' }} />
+                )}
+                {/* Glow for active wires */}
+                {active && activeWireHighlightStyle === 'glowing' && (
+                  <path d={d} fill="none" stroke="#10b981" strokeWidth={8} opacity={0.25} strokeLinecap="round" style={{ filter: 'blur(3px)' }} />
+                )}
+                {/* Visible wire */}
                 <path
                   d={d}
                   fill="none"
-                  stroke={getWireColor(wire.value)}
-                  strokeWidth="2.5"
-                  className="transition-colors duration-200"
+                  stroke={selectedWireIds.includes(wire.id) ? '#f97316' : col}
+                  strokeWidth={selectedWireIds.includes(wire.id) ? 3.5 : active ? 3 : 2.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  strokeDasharray={active && activeWireHighlightStyle === 'dashed' ? '6 4' : undefined}
                 />
-                {/* Active wire overlay glow */}
-                {wire.value === 1 && (
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="#10b981"
-                    strokeWidth="6"
-                    opacity="0.15"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="blur-xs"
-                  />
-                )}
+                {/* Thick transparent hit area — click = SELECT, not delete */}
+                <path
+                  d={d}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={16}
+                  className={activeTool === 'select' ? 'cursor-pointer' : undefined}
+                  onClick={e => {
+                    if (activeTool !== 'select') return;
+                    e.stopPropagation();
+                    // Toggle wire selection (ctrl/shift = multi-select)
+                    if (e.ctrlKey || e.shiftKey) {
+                      setSelectedWireIds(
+                        selectedWireIds.includes(wire.id)
+                          ? selectedWireIds.filter(id => id !== wire.id)
+                          : [...selectedWireIds, wire.id]
+                      );
+                    } else {
+                      setSelectedWireIds([wire.id]);
+                      setSelectedComponentIds([]); // deselect components
+                    }
+                  }}
+                />
+                {/* Value label */}
+                {showWireValues && wire.points.length >= 2 && (() => {
+                  const mid = wire.points[Math.floor(wire.points.length / 2)];
+                  return (
+                    <g transform={`translate(${mid.x},${mid.y})`}>
+                      <circle r="8" fill={active ? '#10b981' : (isDark ? '#1e293b' : '#e2e8f0')} />
+                      <text textAnchor="middle" dominantBaseline="central" fontSize={9} fontFamily="monospace" fill={active ? '#fff' : (isDark ? '#64748b' : '#94a3b8')}>{wire.value}</text>
+                    </g>
+                  );
+                })()}
               </g>
             );
           })}
 
-          {/* 2. Render Components */}
-          {circuit.components.map((comp) => {
-            const hasInputs = comp.inputsCount > 0;
+          {/* ── Live Wire Preview ── */}
+          {wireDrawing && (() => {
+            const d = getPreviewPath();
+            if (!d) return null;
+            return (
+              <path
+                d={d}
+                fill="none"
+                stroke="#3b82f6"
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray="6 4"
+                style={{ pointerEvents: 'none' }}
+              />
+            );
+          })()}
+
+          {/* ── Components ── */}
+          {circuit.components.map(comp => {
+            const facing = comp.facing || gateFacing;
+            const isSelected = selectedComponentIds.includes(comp.id);
+            const outPin = getOutputPinCoords(comp, 50, facing);
 
             return (
-              <g
-                key={comp.id}
-                transform={`translate(${comp.x}, ${comp.y})`}
-                onMouseDown={(e) => handleCompMouseDown(comp.id, comp.x, comp.y, e)}
-                onMouseUp={(e) => handleCompMouseUp(comp.id, comp.type, e)}
-                className="group select-none cursor-pointer"
-              >
-                {/* Background high-end interactive hover highlight ring */}
-                <rect
-                  x={comp.type === 'input' ? -48 : comp.type === 'not' ? -33 : -53}
-                  y={comp.type === 'output' ? -21 : -23}
-                  width={comp.type === 'input' ? 51 : comp.type === 'output' ? 42 : comp.type === 'not' ? 36 : 56}
-                  height={comp.type === 'output' ? 42 : 46}
-                  rx="8"
-                  fill="none"
-                  stroke="#6366f1"
-                  strokeWidth="1.5"
-                  className="opacity-0 group-hover:opacity-40 transition-opacity duration-200"
-                />
+              <g key={comp.id} transform={`translate(${comp.x},${comp.y})`}>
+                {/* Selection ring */}
+                {isSelected && (
+                  <rect
+                    x={-45} y={-35} width={90} height={70}
+                    rx={10}
+                    fill="none"
+                    stroke="#3b82f6"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    style={{ pointerEvents: 'none' }}
+                  />
+                )}
 
+                {/* Gate body */}
                 <GateSvg
                   type={comp.type}
                   value={comp.value}
                   label={showLabels ? comp.label : ''}
                   theme={theme}
                   fontSize={canvasFontSize}
+                  facing={comp.facing}
                 />
 
-                {/* Input port coordinates labels for multi-input gates */}
-                {showLabels && hasInputs && comp.type !== 'not' && comp.type !== 'output' && (
-                  <g opacity="0" className="group-hover:opacity-60 transition-opacity duration-200">
-                    {Array.from({ length: comp.inputsCount }).map((_, idx) => {
-                      // Relative coordinates
-                      const coords = getInputPinCoords(comp, idx);
-                      const relX = coords.x - comp.x;
-                      const relY = coords.y - comp.y;
-                      return (
-                        <text
-                          key={idx}
-                          x={relX + 6}
-                          y={relY + 3}
-                          className="font-mono fill-slate-400 select-none pointer-events-none"
-                          style={{ fontSize: '8px' }}
-                        >
-                          {idx}
-                        </text>
-                      );
-                    })}
-                  </g>
+                {/* ── Terminal Hotspots (always visible) ── */}
+                {/* Output terminal */}
+                {comp.type !== 'output' && (
+                  <circle
+                    cx={outPin.x - comp.x}
+                    cy={outPin.y - comp.y}
+                    r={5}
+                    fill="#10b981"
+                    stroke={isDark ? '#0f172a' : '#fff'}
+                    strokeWidth={1.5}
+                    className={activeTool === 'wire' ? 'cursor-crosshair' : 'cursor-default'}
+                    opacity={0.9}
+                    onMouseDown={e => {
+                      if (activeTool !== 'wire') return;
+                      e.stopPropagation();
+                      setWireDrawing({ points: [outPin], cursor: outPin });
+                    }}
+                  />
                 )}
+                {/* Input terminals */}
+                {Array.from({ length: comp.inputsCount }).map((_, i) => {
+                  const ip = getInputPinCoords(comp, i, 50, facing);
+                  return (
+                    <circle
+                      key={i}
+                      cx={ip.x - comp.x}
+                      cy={ip.y - comp.y}
+                      r={5}
+                      fill="#3b82f6"
+                      stroke={isDark ? '#0f172a' : '#fff'}
+                      strokeWidth={1.5}
+                      className={activeTool === 'wire' ? 'cursor-crosshair' : 'cursor-default'}
+                      opacity={0.9}
+                      onMouseDown={e => {
+                        if (activeTool !== 'wire') return;
+                        e.stopPropagation();
+                        // Start wire from this input
+                        setWireDrawing({ points: [ip], cursor: ip });
+                      }}
+                    />
+                  );
+                })}
+
+                {/* Invisible larger hit area for selection/drag */}
+                <rect
+                  x={-40} y={-30} width={80} height={60}
+                  fill="transparent"
+                  className={activeTool === 'select' ? 'cursor-move' : 'cursor-default'}
+                  onMouseDown={e => {
+                    if (activeTool !== 'select') return;
+                    e.stopPropagation();
+                    if (!selectedComponentIds.includes(comp.id)) {
+                      setSelectedComponentIds(e.ctrlKey || e.shiftKey ? [...selectedComponentIds, comp.id] : [comp.id]);
+                    }
+                    isDraggingComp.current = true;
+                    justDragged.current = false;
+                    dragLastPos.current = { x: e.clientX, y: e.clientY };
+                  }}
+                  onMouseUp={e => {
+                    if (isDraggingComp.current && !justDragged.current && comp.type === 'input') {
+                      e.stopPropagation();
+                      toggleInputState(comp.id);
+                    }
+                  }}
+                />
               </g>
             );
           })}
+
+          {/* ── Marquee ── */}
+          {marquee && (
+            <rect
+              x={Math.min(marquee.x1, marquee.x2)}
+              y={Math.min(marquee.y1, marquee.y2)}
+              width={Math.abs(marquee.x2 - marquee.x1)}
+              height={Math.abs(marquee.y2 - marquee.y1)}
+              fill="rgba(59,130,246,0.07)"
+              stroke="#3b82f6"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+              style={{ pointerEvents: 'none' }}
+            />
+          )}
         </g>
       </svg>
 
-      {/* Floating Canvas Action Panel */}
-      <div className="absolute bottom-6 right-6 flex items-center space-x-2 bg-slate-900/85 dark:bg-slate-950/85 backdrop-blur-md border border-slate-700/50 p-2 rounded-xl shadow-xl transition-all duration-300">
-        <button
-          onClick={() => setZoom(zoom * 1.2)}
-          title="Zoom In"
-          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-        >
-          <ZoomIn className="w-5 h-5" />
+      {/* ── Bottom-right viewport controls ── */}
+      <div
+        className="absolute bottom-5 right-5 z-40 flex items-center gap-1.5 px-2.5 py-2 rounded-xl shadow-xl border"
+        style={{
+          background: isDark ? 'rgba(15,23,42,0.9)' : 'rgba(255,255,255,0.9)',
+          borderColor: isDark ? '#1e293b' : '#e2e8f0',
+          backdropFilter: 'blur(10px)',
+        }}
+      >
+        <button title="Zoom In" onClick={() => setZoom(Math.min(4.0, zoom * 1.2))} className="p-1.5 rounded-lg cursor-pointer transition-all hover:bg-blue-500/10" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>
+          <ZoomIn className="w-4 h-4" />
         </button>
-        <button
-          onClick={() => setZoom(zoom / 1.2)}
-          title="Zoom Out"
-          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-        >
-          <ZoomOut className="w-5 h-5" />
+        <span className="text-xs font-mono px-1" style={{ color: isDark ? '#64748b' : '#94a3b8' }}>
+          {Math.round(zoom * 100)}%
+        </span>
+        <button title="Zoom Out" onClick={() => setZoom(Math.max(0.2, zoom / 1.2))} className="p-1.5 rounded-lg cursor-pointer transition-all hover:bg-blue-500/10" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>
+          <ZoomOut className="w-4 h-4" />
         </button>
-        <button
-          onClick={resetViewport}
-          title="Recenter and Fit Viewport"
-          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-        >
-          <Move className="w-5 h-5" />
+        <div className="w-px h-5 mx-0.5" style={{ background: isDark ? '#1e293b' : '#e2e8f0' }} />
+        <button title="Reset Viewport" onClick={resetViewport} className="p-1.5 rounded-lg cursor-pointer transition-all hover:bg-blue-500/10" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>
+          <Move className="w-4 h-4" />
         </button>
-        <div className="w-px h-6 bg-slate-700/50 mx-1" />
-        <button
-          onClick={() => setFullscreen(!isFullscreenCanvas)}
-          title={isFullscreenCanvas ? 'Exit Fullscreen' : 'Fullscreen Canvas'}
-          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-        >
-          {isFullscreenCanvas ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+        <button title={isFullscreenCanvas ? 'Exit Fullscreen' : 'Fullscreen'} onClick={() => setFullscreen(!isFullscreenCanvas)} className="p-1.5 rounded-lg cursor-pointer transition-all hover:bg-blue-500/10" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>
+          {isFullscreenCanvas ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
       </div>
 
-      {/* Helper floating hint */}
+      {/* ── Empty canvas hint ── */}
       {circuit.components.length === 0 && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
-          <div className="max-w-md bg-slate-900/60 dark:bg-slate-950/60 backdrop-blur-lg border border-slate-800 rounded-2xl p-6 shadow-2xl">
-            <h3 className="text-lg font-semibold text-slate-200 mb-2">Workspace Empty</h3>
-            <p className="text-sm text-slate-400">
-              Type a Boolean expression in the expression builder on the left, then click 
-              <span className="text-indigo-400 font-semibold mx-1">Generate Original Circuit</span> 
-              to draw the logic diagram.
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div
+            className="max-w-sm text-center p-8 rounded-2xl border"
+            style={{
+              background: isDark ? 'rgba(15,23,42,0.7)' : 'rgba(255,255,255,0.7)',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              backdropFilter: 'blur(12px)',
+            }}
+          >
+            <div className="text-3xl mb-3">⚡</div>
+            <h3 className="font-semibold mb-2 text-base" style={{ color: isDark ? '#e2e8f0' : '#1e293b' }}>Canvas is empty</h3>
+            <p className="text-sm leading-relaxed" style={{ color: isDark ? '#64748b' : '#94a3b8' }}>
+              Type an expression in the left panel to auto-generate a circuit, or use the toolbar above to manually place gates.
+            </p>
+            <p className="text-xs mt-3 font-mono" style={{ color: isDark ? '#475569' : '#cbd5e1' }}>
+              V = select · H = pan · W = wire · Esc = cancel
             </p>
           </div>
         </div>

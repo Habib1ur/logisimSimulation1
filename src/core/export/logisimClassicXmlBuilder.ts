@@ -1,7 +1,6 @@
 import type { Circuit } from '../circuit/netlist';
 import { LOGISIM_COMPONENT_MAP } from './logisimComponentMap';
 import { xmlEscape } from './xmlEscape';
-import { getInputPinCoords, getOutputPinCoords } from '../layout/autoLayout';
 
 export interface ExportConfig {
   circuitName: string;
@@ -170,45 +169,18 @@ export function buildLogisimClassicXml(circuit: Circuit, config: ExportConfig): 
     lines.push('    </comp>');
   }
 
-  // 2. Render Wires (Recalculated with target gate size)
+  // 2. Render Wires (using pre-calculated points)
   circuit.wires.forEach((wire) => {
-    const fromComp = components.find((c) => c.id === wire.from.componentId);
-    const toComp = components.find((c) => c.id === wire.to.componentId);
+    const pts = wire.points.map((p) => {
+      const x = snapToGrid ? Math.round(p.x / 10) * 10 : p.x;
+      const y = snapToGrid ? Math.round(p.y / 10) * 10 : p.y;
+      return { x, y };
+    });
 
-    if (fromComp && toComp) {
-      const start = getOutputPinCoords(fromComp, gateSizeVal);
-      const end = getInputPinCoords(toComp, wire.to.pinIndex, gateSizeVal);
-
-      const x1 = snapToGrid ? Math.round(start.x / 10) * 10 : start.x;
-      const y1 = snapToGrid ? Math.round(start.y / 10) * 10 : start.y;
-      const x2 = snapToGrid ? Math.round(end.x / 10) * 10 : end.x;
-      const y2 = snapToGrid ? Math.round(end.y / 10) * 10 : end.y;
-
-      let pts: { x: number; y: number }[] = [];
-      if (y1 === y2) {
-        pts = [
-          { x: x1, y: y1 },
-          { x: x2, y: y2 },
-        ];
-      } else {
-        let xm = Math.round((x1 + x2) / 2 / 10) * 10;
-        if (xm <= x1) xm = x1 + 20;
-        else if (xm >= x2) xm = x2 - 20;
-
-        pts = [
-          { x: x1, y: y1 },
-          { x: xm, y: y1 },
-          { x: xm, y: y2 },
-          { x: x2, y: y2 },
-        ];
-      }
-
-      // Output wire segments
-      for (let i = 0; i < pts.length - 1; i++) {
-        const pA = pts[i];
-        const pB = pts[i + 1];
-        lines.push(`    <wire from="(${pA.x},${pA.y})" to="(${pB.x},${pB.y})"/>`);
-      }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const pA = pts[i];
+      const pB = pts[i + 1];
+      lines.push(`    <wire from="(${pA.x},${pA.y})" to="(${pB.x},${pB.y})"/>`);
     }
   });
 
@@ -221,13 +193,18 @@ export function buildLogisimClassicXml(circuit: Circuit, config: ExportConfig): 
 
     if (comp.type === 'input') {
       lines.push('      <a name="tristate" val="false"/>');
+      const facing = comp.facing || 'east';
+      if (facing !== 'east') {
+        lines.push(`      <a name="facing" val="${facing}"/>`);
+      }
       if (includeInputLabels && comp.label) {
         lines.push(`      <a name="label" val="${xmlEscape(comp.label)}"/>`);
-        lines.push('      <a name="labelloc" val="west"/>');
+        lines.push('      <a name="labelloc" val="north"/>');
         lines.push(`      <a name="labelfont" val="${fontAttr}"/>`);
       }
     } else if (comp.type === 'output') {
-      lines.push('      <a name="facing" val="west"/>');
+      const facing = comp.facing || 'west';
+      lines.push(`      <a name="facing" val="${facing}"/>`);
       lines.push('      <a name="output" val="true"/>');
       if (includeOutputLabels && comp.label) {
         lines.push(`      <a name="label" val="${xmlEscape(comp.label)}"/>`);
@@ -239,8 +216,12 @@ export function buildLogisimClassicXml(circuit: Circuit, config: ExportConfig): 
       lines.push(`      <a name="value" val="${hexVal}"/>`);
     } else {
       // Gates: AND, OR, NAND, NOR, XOR, XNOR, NOT
+      const facing = comp.facing || (config as any).gateFacing || 'east';
+      if (facing && facing !== 'east') {
+        lines.push(`      <a name="facing" val="${facing}"/>`);
+      }
+
       if (comp.type !== 'not') {
-        // Multi-input gates support size and inputs settings
         lines.push(`      <a name="size" val="${gateSizeVal}"/>`);
         lines.push(`      <a name="inputs" val="${comp.inputsCount}"/>`);
       }

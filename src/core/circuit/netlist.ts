@@ -19,6 +19,8 @@ export interface Component {
   inputsCount: number;
   value: number; // Simulated state (0 or 1)
   constantValue?: boolean; // For constant components (true/false)
+  exprIndex?: number; // Multi-circuit expression index mapping
+  facing?: 'east' | 'west' | 'south' | 'north';
 }
 
 export interface Wire {
