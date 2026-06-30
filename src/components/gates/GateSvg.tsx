@@ -197,12 +197,12 @@ export const GateSvg: React.FC<GateSvgProps> = ({
             />
             <line x1="-5" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
             {/* Input stubs */}
-            <line x1="-45" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-45" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-45" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-45" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             {/* Terminal dots */}
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-35, -26)}
         </g>
@@ -219,11 +219,11 @@ export const GateSvg: React.FC<GateSvgProps> = ({
               className="transition-all duration-200"
             />
             <line x1="-5" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-43" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-43" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-43" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-43" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-35, -26)}
         </g>
@@ -244,11 +244,11 @@ export const GateSvg: React.FC<GateSvgProps> = ({
               className="transition-all duration-200"
             />
             <line x1="-2" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-48" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-48" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-48" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-48" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-38, -26)}
         </g>
@@ -269,11 +269,11 @@ export const GateSvg: React.FC<GateSvgProps> = ({
               className="transition-all duration-200"
             />
             <line x1="-3" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-46" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-46" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-46" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-46" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-38, -26)}
         </g>
@@ -293,11 +293,11 @@ export const GateSvg: React.FC<GateSvgProps> = ({
               fill="none" stroke={strokeColor} strokeWidth={strokeWidth}
               className="transition-all duration-200"
             />
-            <line x1="-38" y1="-10" x2="-55" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-38" y1="10" x2="-55" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-38" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-38" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-55" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-30, -26)}
         </g>
@@ -322,11 +322,11 @@ export const GateSvg: React.FC<GateSvgProps> = ({
               className="transition-all duration-200"
             />
             <line x1="-1" y1="0" x2="0" y2="0" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-41" y1="-10" x2="-58" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
-            <line x1="-41" y1="10" x2="-58" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-41" y1="-10" x2="-50" y2="-10" stroke={strokeColor} strokeWidth={strokeWidth} />
+            <line x1="-41" y1="10" x2="-50" y2="10" stroke={strokeColor} strokeWidth={strokeWidth} />
             <circle cx="0" cy="0" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="-10" r="2.5" fill={strokeColor} />
-            <circle cx="-58" cy="10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="-10" r="2.5" fill={strokeColor} />
+            <circle cx="-50" cy="10" r="2.5" fill={strokeColor} />
           </>)}
           {renderLabel(-35, -26)}
         </g>

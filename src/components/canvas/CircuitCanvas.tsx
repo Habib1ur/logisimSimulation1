@@ -21,6 +21,8 @@ export const CircuitCanvas: React.FC = () => {
     theme,
     showGrid,
     showLabels,
+    showExpressionLabels,
+    expressions,
     canvasFontSize,
     zoom,
     pan,
@@ -46,6 +48,9 @@ export const CircuitCanvas: React.FC = () => {
     dragComponents,
     undo,
     redo,
+    pushHistory,
+    history,
+    historyIndex,
   } = useCircuitStore();
 
   const isDark = theme === 'dark';
@@ -337,6 +342,9 @@ export const CircuitCanvas: React.FC = () => {
         if (hitComp && hitComp.type === 'input' && selectedComponentIds.length <= 1) {
           toggleInputState(hitComp.id);
         }
+      } else {
+        // Finalize drag positions in history
+        pushHistory();
       }
       justDragged.current = false;
       return;
@@ -490,8 +498,32 @@ export const CircuitCanvas: React.FC = () => {
 
         {/* Undo / Redo */}
         <div className="w-px h-5 mx-1" style={{ background: isDark ? '#334155' : '#e2e8f0' }} />
-        <button title="Undo (Ctrl+Z)" onClick={undo} className="px-2 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>↩</button>
-        <button title="Redo (Ctrl+Y)" onClick={redo} className="px-2 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer" style={{ color: isDark ? '#94a3b8' : '#64748b' }}>↪</button>
+        <button
+          title="Undo (Ctrl+Z)"
+          onClick={undo}
+          disabled={historyIndex <= 0}
+          className="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all"
+          style={{
+            color: isDark ? '#94a3b8' : '#64748b',
+            opacity: historyIndex <= 0 ? 0.35 : 1,
+            cursor: historyIndex <= 0 ? 'not-allowed' : 'pointer',
+          }}
+        >
+          ↩
+        </button>
+        <button
+          title="Redo (Ctrl+Y)"
+          onClick={redo}
+          disabled={historyIndex >= history.length - 1}
+          className="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all"
+          style={{
+            color: isDark ? '#94a3b8' : '#64748b',
+            opacity: historyIndex >= history.length - 1 ? 0.35 : 1,
+            cursor: historyIndex >= history.length - 1 ? 'not-allowed' : 'pointer',
+          }}
+        >
+          ↪
+        </button>
 
         {/* Delete selected components/wires */}
         {(selectedComponentIds.length > 0 || selectedWireIds.length > 0) && (
@@ -740,6 +772,67 @@ export const CircuitCanvas: React.FC = () => {
               </g>
             );
           })}
+
+          {/* ── Expression Labels under sub-circuits ── */}
+          {showExpressionLabels && (() => {
+            const exprIndices = Array.from(
+              new Set(
+                circuit.components
+                  .filter(c => c.exprIndex !== undefined && c.exprIndex >= 0)
+                  .map(c => c.exprIndex as number)
+              )
+            ).sort((a, b) => a - b);
+
+            return exprIndices.map(exprIdx => {
+              const expr = expressions[exprIdx];
+              if (!expr || !expr.text) return null;
+
+              const subComps = circuit.components.filter(c => c.exprIndex === exprIdx);
+              if (subComps.length === 0) return null;
+
+              const xs = subComps.map(c => c.x);
+              const ys = subComps.map(c => c.y);
+              const minX = Math.min(...xs);
+              const maxX = Math.max(...xs);
+              const maxY = Math.max(...ys);
+
+              const centerX = (minX + maxX) / 2;
+              const labelY = maxY + 70;
+
+              const charCount = expr.text.length;
+              const width = Math.max(120, charCount * 8 + 30);
+
+              return (
+                <g key={exprIdx} style={{ pointerEvents: 'none' }}>
+                  {/* Background pill */}
+                  <rect
+                    x={centerX - width / 2}
+                    y={labelY - 16}
+                    width={width}
+                    height={32}
+                    rx={8}
+                    fill={isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(241, 245, 249, 0.85)'}
+                    stroke={isDark ? 'rgba(51, 65, 85, 0.6)' : 'rgba(226, 232, 240, 0.6)'}
+                    strokeWidth={1}
+                    style={{ backdropFilter: 'blur(4px)' }}
+                  />
+                  {/* Text */}
+                  <text
+                    x={centerX}
+                    y={labelY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={12}
+                    fontWeight="bold"
+                    fontFamily="monospace"
+                    fill={isDark ? '#cbd5e1' : '#475569'}
+                  >
+                    {expr.text}
+                  </text>
+                </g>
+              );
+            });
+          })()}
 
           {/* ── Marquee ── */}
           {marquee && (

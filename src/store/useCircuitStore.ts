@@ -4,7 +4,7 @@ import type { Circuit, ComponentType, Component, Wire } from '../core/circuit/ne
 import { tokenize } from '../core/parser/tokenizer';
 import { parse } from '../core/parser/parser';
 import { generateOriginalCircuit, generateCombinedCircuit } from '../core/circuit/generateOriginalCircuit';
-import { autoLayoutCircuit, getInputPinCoords, getOutputPinCoords } from '../core/layout/autoLayout';
+import { autoLayoutCircuit, getInputPinCoords, getOutputPinCoords, routeWirePoints } from '../core/layout/autoLayout';
 import { evaluateCircuit } from '../core/simulation/evaluate';
 import { simplifyAST, getASTVariables } from '../core/simplifier/simplify';
 import type { ExportConfig } from '../core/export/logisimClassicXmlBuilder';
@@ -87,6 +87,7 @@ interface CircuitStoreState {
   // Orientation flows
   circuitFlow: 'LR' | 'RL' | 'TB' | 'BT';
   gateFacing: 'east' | 'west' | 'south' | 'north';
+  layoutStyle: 'tree' | 'bus';
 
   // Table Animation state
   isPlayingAnimation: boolean;
@@ -176,6 +177,8 @@ interface CircuitStoreState {
   toggleBottomPanel: () => void;
   toggleBottomPanelExpanded: () => void;
   setFullscreen: (val: boolean) => void;
+  toggleExpressionLabels: () => void;
+  setLayoutStyle: (style: 'tree' | 'bus') => void;
 
   // Export config actions
   updateExportConfig: (config: Partial<ExportConfig>) => void;
@@ -193,6 +196,8 @@ interface CircuitStoreState {
   // Undo/Redo
   undo: () => void;
   redo: () => void;
+  pushHistory: () => void;
+  initHistory: (circuit: Circuit, inputStates: Record<string, number>) => void;
 
   // Freeform Editing Actions
   setActiveTool: (tool: 'select' | 'hand' | ComponentType) => void;
@@ -235,6 +240,7 @@ const savedLeftWidth = parseInt(localStorage.getItem('cc_layout_left_width') || 
 const savedRightWidth = parseInt(localStorage.getItem('cc_layout_right_width') || '320') || 320;
 const savedBottomHeight = parseInt(localStorage.getItem('cc_layout_bottom_height') || '280') || 280;
 const savedLayoutLocked = localStorage.getItem('cc_layout_locked') === 'true';
+const savedLayoutStyle = (localStorage.getItem('cc_layout_style') as 'tree' | 'bus') || 'bus';
 
 export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   expression: 'A.B + C',
@@ -297,6 +303,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   // Orientations defaults
   circuitFlow: 'LR',
   gateFacing: 'east',
+  layoutStyle: savedLayoutStyle,
 
   // Animation defaults
   isPlayingAnimation: false,
@@ -483,7 +490,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   },
 
   generateOriginal: () => {
-    const { expressions, shareInputPins, circuitFlow, gateFacing, multiCircuitArrangement, gateSpacing } = get();
+    const { expressions, shareInputPins, circuitFlow, gateFacing, multiCircuitArrangement, gateSpacing, layoutStyle } = get();
     
     // Parse all expressions
     const parsedExprs: Array<{ ast: ASTNode; outputName: string; exprIndex: number }> = [];
@@ -511,7 +518,8 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       gateSpacing || 100,
       circuitFlow,
       gateFacing,
-      multiCircuitArrangement
+      multiCircuitArrangement,
+      layoutStyle
     );
 
     // Initialize inputs state
@@ -531,6 +539,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       pan: { x: 0, y: 0 },
       variables: Array.from(varsSet).sort(),
     });
+    get().initHistory(evaluated, inputStates);
   },
 
   generateSimplified: () => {
@@ -546,7 +555,8 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       get().gateSpacing || 100,
       get().circuitFlow,
       get().gateFacing,
-      get().multiCircuitArrangement
+      get().multiCircuitArrangement,
+      get().layoutStyle
     );
 
     const inputs = circ.components.filter((c) => c.type === 'input');
@@ -564,6 +574,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       zoom: 1.0,
       pan: { x: 0, y: 0 },
     });
+    get().initHistory(evaluated, inputStates);
   },
 
   toggleInputState: (compId: string) => {
@@ -576,6 +587,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       circuit: evaluated,
       inputStates: nextStates,
     });
+    get().pushHistory();
   },
 
   dragComponent: (compId: string, x: number, y: number) => {
@@ -649,7 +661,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   },
 
   reLayout: () => {
-    const { circuit, inputStates, circuitFlow, gateFacing, multiCircuitArrangement, gateSpacing } = get();
+    const { circuit, inputStates, circuitFlow, gateFacing, multiCircuitArrangement, gateSpacing, layoutStyle } = get();
     if (circuit.components.length === 0) return;
 
     let circ = autoLayoutCircuit(
@@ -659,7 +671,8 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       gateSpacing || 100,
       circuitFlow,
       gateFacing,
-      multiCircuitArrangement
+      multiCircuitArrangement,
+      layoutStyle
     );
     const evaluated = evaluateCircuit(circ, inputStates);
 
@@ -669,14 +682,17 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   },
 
   clearCircuit: () => {
+    const emptyCircuit = { components: [], wires: [] };
+    const emptyInputStates = {};
     set({
-      circuit: { components: [], wires: [] },
-      inputStates: {},
+      circuit: emptyCircuit,
+      inputStates: emptyInputStates,
       generationMode: null,
       zoom: 1.0,
       pan: { x: 0, y: 0 },
       selectedComponentIds: [],
     });
+    get().initHistory(emptyCircuit, emptyInputStates);
   },
 
   setZoom: (zoom: number) => {
@@ -709,6 +725,11 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
   toggleBottomPanel: () => set((state) => ({ isBottomPanelMinimized: !state.isBottomPanelMinimized })),
   toggleBottomPanelExpanded: () => set((state) => ({ isBottomPanelExpanded: !state.isBottomPanelExpanded })),
   setFullscreen: (val: boolean) => set({ isFullscreenCanvas: val }),
+  toggleExpressionLabels: () => set((state) => ({ showExpressionLabels: !state.showExpressionLabels })),
+  setLayoutStyle: (style: 'tree' | 'bus') => {
+    localStorage.setItem('cc_layout_style', style);
+    set({ layoutStyle: style });
+  },
 
   updateExportConfig: (config: Partial<ExportConfig>) => {
     set((state) => {
@@ -790,6 +811,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       circuitFlow: proj.circuitFlow || 'LR',
       gateFacing: proj.gateFacing || 'east',
     });
+    get().initHistory(proj.circuit, proj.inputStates);
   },
 
   deleteProject: (name: string) => {
@@ -828,6 +850,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
           circuitFlow: parsed.circuitFlow || 'LR',
           gateFacing: parsed.gateFacing || 'east',
         });
+        get().initHistory(evaluated, parsed.inputStates || {});
       } else {
         throw new Error('Invalid project structure');
       }
@@ -871,12 +894,27 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
     set({ circuit: next.circuit, inputStates: next.inputStates, historyIndex: historyIndex + 1, selectedComponentIds: [], selectedWireIds: [] });
   },
 
+  pushHistory: () => {
+    const { circuit, inputStates, history, historyIndex } = get();
+    const snapshot = {
+      circuit: JSON.parse(JSON.stringify(circuit)),
+      inputStates: { ...inputStates }
+    };
+    const nextHistory = [...history.slice(0, historyIndex + 1), snapshot].slice(-50);
+    set({ history: nextHistory, historyIndex: nextHistory.length - 1 });
+  },
+
+  initHistory: (circuit, inputStates) => {
+    const snapshot = {
+      circuit: JSON.parse(JSON.stringify(circuit)),
+      inputStates: { ...inputStates }
+    };
+    set({ history: [snapshot], historyIndex: 0 });
+  },
+
 
   addComponent: (type, x, y) => {
-    const { circuit, gridSnap, inputStates, history, historyIndex } = get();
-    // Push current state to history before mutation
-    const snapshot = { circuit: JSON.parse(JSON.stringify(circuit)), inputStates: { ...inputStates } };
-    const nextHistory = [...history.slice(0, historyIndex + 1), snapshot].slice(-50);
+    const { circuit, gridSnap, inputStates } = get();
     const finalX = gridSnap ? Math.round(x / 10) * 10 : x;
     const finalY = gridSnap ? Math.round(y / 10) * 10 : y;
 
@@ -906,21 +944,20 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
     }
 
     const evaluated = evaluateCircuit(nextCircuit, nextInputStates);
-    set({ circuit: evaluated, inputStates: nextInputStates, selectedComponentIds: [id], history: nextHistory, historyIndex: nextHistory.length - 1 });
+    set({ circuit: evaluated, inputStates: nextInputStates, selectedComponentIds: [id] });
+    get().pushHistory();
   },
 
   removeComponent: (id) => {
-    const { circuit, inputStates, selectedComponentIds, history, historyIndex } = get();
-    const snapshot = { circuit: JSON.parse(JSON.stringify(circuit)), inputStates: { ...inputStates } };
-    const nextHistory = [...history.slice(0, historyIndex + 1), snapshot].slice(-50);
-
+    const { circuit, inputStates, selectedComponentIds } = get();
     const nextComponents = circuit.components.filter((c) => c.id !== id);
     const nextWires = circuit.wires.filter((w) => w.from.componentId !== id && w.to.componentId !== id);
     const nextInputStates = { ...inputStates };
     delete nextInputStates[id];
     const nextCircuit = { components: nextComponents, wires: nextWires };
     const evaluated = evaluateCircuit(nextCircuit, nextInputStates);
-    set({ circuit: evaluated, inputStates: nextInputStates, selectedComponentIds: selectedComponentIds.filter(cid => cid !== id), history: nextHistory, historyIndex: nextHistory.length - 1 });
+    set({ circuit: evaluated, inputStates: nextInputStates, selectedComponentIds: selectedComponentIds.filter(cid => cid !== id) });
+    get().pushHistory();
   },
 
   addWire: (from, to) => {
@@ -937,43 +974,14 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
 
     // Check if target input pin is already occupied
     const occupied = circuit.wires.find((w) => w.to.componentId === to.componentId && w.to.pinIndex === to.pinIndex);
-    if (occupied) {
-      // Remove occupied wire first
-      circuit.wires = circuit.wires.filter(w => w.id !== occupied.id);
-    }
+    const updatedWires = occupied
+      ? circuit.wires.filter(w => w.id !== occupied.id)
+      : circuit.wires;
 
     const fromComp = circuit.components.find((c) => c.id === from.componentId)!;
     const toComp = circuit.components.find((c) => c.id === to.componentId)!;
 
-    const activeFacingFrom = fromComp.facing || gateFacing;
-    const activeFacingTo = toComp.facing || gateFacing;
-
-    const start = getOutputPinCoords(fromComp, 50, activeFacingFrom);
-    const end = getInputPinCoords(toComp, to.pinIndex, 50, activeFacingTo);
-
-    const x1 = Math.round(start.x / 10) * 10;
-    const y1 = Math.round(start.y / 10) * 10;
-    const x2 = Math.round(end.x / 10) * 10;
-    const y2 = Math.round(end.y / 10) * 10;
-
-    let pts: { x: number; y: number }[] = [];
-    if (y1 === y2) {
-      pts = [
-        { x: x1, y: y1 },
-        { x: x2, y: y2 },
-      ];
-    } else {
-      let xm = Math.round((x1 + x2) / 2 / 10) * 10;
-      if (xm <= x1) xm = x1 + 20;
-      else if (xm >= x2) xm = x2 - 20;
-
-      pts = [
-        { x: x1, y: y1 },
-        { x: xm, y: y1 },
-        { x: xm, y: y2 },
-        { x: x2, y: y2 },
-      ];
-    }
+    const pts = routeWirePoints(fromComp, toComp, to.pinIndex, gateFacing, get().circuitFlow);
 
     const wireId = `wire_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
     const newWire: Wire = {
@@ -986,24 +994,21 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
 
     const nextCircuit = {
       components: circuit.components,
-      wires: [...circuit.wires, newWire],
+      wires: [...updatedWires, newWire],
     };
 
     const evaluated = evaluateCircuit(nextCircuit, inputStates);
-    const snapshot = { circuit: JSON.parse(JSON.stringify({ components: circuit.components, wires: circuit.wires })), inputStates: { ...inputStates } };
-    const { history, historyIndex } = get();
-    const nextHistory = [...history.slice(0, historyIndex + 1), snapshot].slice(-50);
-    set({ circuit: evaluated, history: nextHistory, historyIndex: nextHistory.length - 1 });
+    set({ circuit: evaluated });
+    get().pushHistory();
   },
 
   removeWire: (id) => {
-    const { circuit, inputStates, history, historyIndex } = get();
-    const snapshot = { circuit: JSON.parse(JSON.stringify(circuit)), inputStates: { ...inputStates } };
-    const nextHistory = [...history.slice(0, historyIndex + 1), snapshot].slice(-50);
+    const { circuit, inputStates } = get();
     const nextWires = circuit.wires.filter((w) => w.id !== id);
     const nextCircuit = { ...circuit, wires: nextWires };
     const evaluated = evaluateCircuit(nextCircuit, inputStates);
-    set({ circuit: evaluated, history: nextHistory, historyIndex: nextHistory.length - 1 });
+    set({ circuit: evaluated });
+    get().pushHistory();
   },
 
   updateComponentFacing: (id, facing) => {
@@ -1026,35 +1031,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       const fromComp = nextComponents.find((c) => c.id === wire.from.componentId)!;
       const toComp = nextComponents.find((c) => c.id === wire.to.componentId)!;
 
-      const activeFacingFrom = fromComp.facing || gateFacing;
-      const activeFacingTo = toComp.facing || gateFacing;
-
-      const start = getOutputPinCoords(fromComp, 50, activeFacingFrom);
-      const end = getInputPinCoords(toComp, wire.to.pinIndex, 50, activeFacingTo);
-
-      const x1 = Math.round(start.x / 10) * 10;
-      const y1 = Math.round(start.y / 10) * 10;
-      const x2 = Math.round(end.x / 10) * 10;
-      const y2 = Math.round(end.y / 10) * 10;
-
-      let pts: { x: number; y: number }[] = [];
-      if (y1 === y2) {
-        pts = [
-          { x: x1, y: y1 },
-          { x: x2, y: y2 },
-        ];
-      } else {
-        let xm = Math.round((x1 + x2) / 2 / 10) * 10;
-        if (xm <= x1) xm = x1 + 20;
-        else if (xm >= x2) xm = x2 - 20;
-
-        pts = [
-          { x: x1, y: y1 },
-          { x: xm, y: y1 },
-          { x: xm, y: y2 },
-          { x: x2, y: y2 },
-        ];
-      }
+      const pts = routeWirePoints(fromComp, toComp, wire.to.pinIndex, gateFacing, get().circuitFlow);
 
       return {
         ...wire,
@@ -1071,6 +1048,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
     set({
       circuit: evaluated,
     });
+    get().pushHistory();
   },
 
   updateComponentLabel: (id, label) => {
@@ -1084,6 +1062,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
     set({
       circuit: { ...circuit, components: nextComponents },
     });
+    get().pushHistory();
   },
 
   dragComponents: (compIds, dx, dy) => {
@@ -1111,35 +1090,7 @@ export const useCircuitStore = create<CircuitStoreState>((set, get) => ({
       const fromComp = nextComponents.find((c) => c.id === wire.from.componentId)!;
       const toComp = nextComponents.find((c) => c.id === wire.to.componentId)!;
 
-      const activeFacingFrom = fromComp.facing || gateFacing;
-      const activeFacingTo = toComp.facing || gateFacing;
-
-      const start = getOutputPinCoords(fromComp, 50, activeFacingFrom);
-      const end = getInputPinCoords(toComp, wire.to.pinIndex, 50, activeFacingTo);
-
-      const x1 = gridSnap ? Math.round(start.x / 10) * 10 : start.x;
-      const y1 = gridSnap ? Math.round(start.y / 10) * 10 : start.y;
-      const x2 = gridSnap ? Math.round(end.x / 10) * 10 : end.x;
-      const y2 = gridSnap ? Math.round(end.y / 10) * 10 : end.y;
-
-      let pts: { x: number; y: number }[] = [];
-      if (y1 === y2) {
-        pts = [
-          { x: x1, y: y1 },
-          { x: x2, y: y2 },
-        ];
-      } else {
-        let xm = Math.round((x1 + x2) / 2 / 10) * 10;
-        if (xm <= x1) xm = x1 + 20;
-        else if (xm >= x2) xm = x2 - 20;
-
-        pts = [
-          { x: x1, y: y1 },
-          { x: xm, y: y1 },
-          { x: xm, y: y2 },
-          { x: x2, y: y2 },
-        ];
-      }
+      const pts = routeWirePoints(fromComp, toComp, wire.to.pinIndex, gateFacing, get().circuitFlow);
 
       return {
         ...wire,

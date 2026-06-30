@@ -1,6 +1,7 @@
 import type { Circuit } from '../circuit/netlist';
 import { LOGISIM_COMPONENT_MAP } from './logisimComponentMap';
 import { xmlEscape } from './xmlEscape';
+import { getInputPinCoords, getOutputPinCoords } from '../layout/autoLayout';
 
 export interface ExportConfig {
   circuitName: string;
@@ -21,6 +22,9 @@ export interface ExportConfig {
   addGenerationNote: boolean;
   generationNoteText: string;
   snapToGrid: boolean;
+  expressions?: Array<{ id: string; text: string; error: string | null }>;
+  circuitFlow?: 'LR' | 'RL' | 'TB' | 'BT';
+  gateFacing?: 'east' | 'west' | 'south' | 'north';
 }
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
@@ -152,13 +156,36 @@ export function buildLogisimClassicXml(circuit: Circuit, config: ExportConfig): 
     textY += 20;
   }
 
-  if (addExpression && expressionText) {
-    lines.push(`    <comp lib="6" loc="(${textX},${textY})" name="Text">`);
-    lines.push(`      <a name="text" val="Expression: ${xmlEscape(expressionText)}"/>`);
-    lines.push(`      <a name="font" val="${fontAttr}"/>`);
-    lines.push('      <a name="halign" val="left"/>');
-    lines.push('    </comp>');
-    textY += 20;
+  if (addExpression) {
+    if (config.expressions && config.expressions.length > 0) {
+      config.expressions.forEach((expr, exprIdx) => {
+        if (!expr.text) return;
+        const subComps = components.filter(c => c.exprIndex === exprIdx);
+        if (subComps.length === 0) return;
+
+        const xs = subComps.map(c => c.x);
+        const ys = subComps.map(c => c.y);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const maxY = Math.max(...ys);
+
+        const centerX = Math.round((minX + maxX) / 2 / 10) * 10;
+        const labelY = Math.round((maxY + 70) / 10) * 10;
+
+        lines.push(`    <comp lib="6" loc="(${centerX},${labelY})" name="Text">`);
+        lines.push(`      <a name="text" val="Expression: ${xmlEscape(expr.text)}"/>`);
+        lines.push(`      <a name="font" val="${fontAttr}"/>`);
+        lines.push('      <a name="halign" val="center"/>');
+        lines.push('    </comp>');
+      });
+    } else if (expressionText) {
+      lines.push(`    <comp lib="6" loc="(${textX},${textY})" name="Text">`);
+      lines.push(`      <a name="text" val="Expression: ${xmlEscape(expressionText)}"/>`);
+      lines.push(`      <a name="font" val="${fontAttr}"/>`);
+      lines.push('      <a name="halign" val="left"/>');
+      lines.push('    </comp>');
+      textY += 20;
+    }
   }
 
   if (addGenerationNote && generationNoteText) {
@@ -169,17 +196,52 @@ export function buildLogisimClassicXml(circuit: Circuit, config: ExportConfig): 
     lines.push('    </comp>');
   }
 
-  // 2. Render Wires (using pre-calculated points)
+  // 2. Render Wires (using adjusted points matching exported gateSizeVal)
   circuit.wires.forEach((wire) => {
-    const pts = wire.points.map((p) => {
+    const fromComp = components.find((c) => c.id === wire.from.componentId);
+    const toComp = components.find((c) => c.id === wire.to.componentId);
+
+    let pts = wire.points.map((p) => ({ x: p.x, y: p.y }));
+
+    if (fromComp && toComp && pts.length >= 2) {
+      const facingFrom = fromComp.facing || config.gateFacing || 'east';
+      const start = getOutputPinCoords(fromComp, 0, facingFrom);
+
+      const facingTo = toComp.facing || config.gateFacing || 'east';
+      const targetSize = toComp.type === 'not' ? 30 : (['input', 'output', 'constant'].includes(toComp.type) ? 0 : gateSizeVal);
+      const end = getInputPinCoords(toComp, wire.to.pinIndex, targetSize, facingTo);
+
+      const x1 = snapToGrid ? Math.round(start.x / 10) * 10 : start.x;
+      const y1 = snapToGrid ? Math.round(start.y / 10) * 10 : start.y;
+      const x2 = snapToGrid ? Math.round(end.x / 10) * 10 : end.x;
+      const y2 = snapToGrid ? Math.round(end.y / 10) * 10 : end.y;
+
+      pts[0] = { x: x1, y: y1 };
+      pts[pts.length - 1] = { x: x2, y: y2 };
+
+      if (pts.length > 2) {
+        const flow = config.circuitFlow || 'LR';
+        const isVerticalFlow = flow === 'TB' || flow === 'BT';
+
+        if (isVerticalFlow) {
+          pts[1].x = x1;
+          pts[pts.length - 2].x = x2;
+        } else {
+          pts[1].y = y1;
+          pts[pts.length - 2].y = y2;
+        }
+      }
+    }
+
+    const snappedPts = pts.map((p) => {
       const x = snapToGrid ? Math.round(p.x / 10) * 10 : p.x;
       const y = snapToGrid ? Math.round(p.y / 10) * 10 : p.y;
       return { x, y };
     });
 
-    for (let i = 0; i < pts.length - 1; i++) {
-      const pA = pts[i];
-      const pB = pts[i + 1];
+    for (let i = 0; i < snappedPts.length - 1; i++) {
+      const pA = snappedPts[i];
+      const pB = snappedPts[i + 1];
       lines.push(`    <wire from="(${pA.x},${pA.y})" to="(${pB.x},${pB.y})"/>`);
     }
   });

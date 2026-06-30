@@ -35,6 +35,8 @@ export const SettingsPanel: React.FC = () => {
     toggleLabels,
     gridSnap,
     toggleGridSnap,
+    showExpressionLabels,
+    toggleExpressionLabels,
     canvasFontSize,
     setCanvasFontSize,
     theme,
@@ -46,6 +48,8 @@ export const SettingsPanel: React.FC = () => {
     setCircuitFlow,
     gateFacing,
     setGateFacing,
+    layoutStyle,
+    setLayoutStyle,
 
     // Freeform selection
     selectedComponentIds,
@@ -419,6 +423,22 @@ export const SettingsPanel: React.FC = () => {
           }`}>Circuit Directions</span>
           <div className="space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
+              <span className="font-semibold">Layout Style</span>
+              <select
+                value={layoutStyle}
+                onChange={(e) => {
+                  setLayoutStyle(e.target.value as any);
+                  setTimeout(() => reLayout(), 0);
+                }}
+                className={`px-2 py-1.5 rounded-xl border text-xs focus:outline-none cursor-pointer ${
+                  theme === 'dark' ? 'bg-[#0f172a] border-[#1e293b]' : 'bg-white border-[#e2e8f0]'
+                }`}
+              >
+                <option value="bus">Top Inputs (Bus)</option>
+                <option value="tree">Left Inputs (Tree)</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between">
               <span className="font-semibold">Circuit Flow</span>
               <select
                 value={circuitFlow}
@@ -492,6 +512,16 @@ export const SettingsPanel: React.FC = () => {
                 id="toggleLabelsCheckbox"
                 checked={showLabels}
                 onChange={toggleLabels}
+                className="w-4 h-4 rounded text-blue-600 bg-slate-900 border-slate-700 focus:ring-blue-500/20"
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="toggleExpressionLabelsCheckbox" className="text-xs font-semibold">Show Expression Labels</label>
+              <input
+                type="checkbox"
+                id="toggleExpressionLabelsCheckbox"
+                checked={showExpressionLabels}
+                onChange={toggleExpressionLabels}
                 className="w-4 h-4 rounded text-blue-600 bg-slate-900 border-slate-700 focus:ring-blue-500/20"
               />
             </div>
